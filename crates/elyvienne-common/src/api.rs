@@ -1,0 +1,139 @@
+use crate::domain::{Algorithm, ClientStatus, KeyStatus, KeyVersion};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuthenticateRequest {
+    pub client_id: String,
+    pub request_id: String,
+    pub timestamp: i64,
+    pub signature: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuthenticateResponse {
+    pub authenticated: bool,
+    pub client_id: String,
+    pub status: ClientStatus,
+    pub active_key_version: KeyVersion,
+    pub server_time: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DecryptAuthorizeRequest {
+    pub client_id: String,
+    pub resource_id: String,
+    pub key_version: KeyVersion,
+    pub wrapped_dek: String,
+    pub agent_ephemeral_pubkey: String,
+    pub request_id: String,
+    pub timestamp: i64,
+    pub signature: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DecryptAuthorizeResponse {
+    pub authorized: bool,
+    pub authorization_id: String,
+    pub expires_at: String,
+    pub algorithm: Algorithm,
+    pub core_ephemeral_pubkey: String,
+    pub transport_wrapped_dek: String,
+    pub core_signature: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClientStatusResponse {
+    pub client_id: String,
+    pub status: ClientStatus,
+    pub active_key_version: KeyVersion,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeyRotateRequest {
+    #[serde(default)]
+    pub emergency: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeyRotateResponse {
+    pub client_id: String,
+    pub previous_key_version: KeyVersion,
+    pub new_key_version: KeyVersion,
+    pub previous_key_status: KeyStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RevokeClientRequest {
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RevokeClientResponse {
+    pub client_id: String,
+    pub status: ClientStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CreateClientRequest {
+    pub client_id: String,
+    pub name: String,
+    pub mtls_cert_sha256: String,
+    pub ed25519_public_key: String,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpdateClientStatusRequest {
+    pub status: ClientStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiErrorEnvelope {
+    pub error: ApiErrorBody,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiErrorBody {
+    pub code: String,
+    pub message: String,
+}
+
+impl ApiErrorEnvelope {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            error: ApiErrorBody {
+                code: code.into(),
+                message: message.into(),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_dto_serde_roundtrip() {
+        let req = DecryptAuthorizeRequest {
+            client_id: "client_123".to_string(),
+            resource_id: "/index.html".to_string(),
+            key_version: 3,
+            wrapped_dek: "AAAA".to_string(),
+            agent_ephemeral_pubkey: "BBBB".to_string(),
+            request_id: "0194b1a2-7c00-7000-8000-000000000002".to_string(),
+            timestamp: 1766683201,
+            signature: "CCCC".to_string(),
+        };
+        let json = serde_json::to_string(&req).unwrap();
+        let decoded: DecryptAuthorizeRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(req, decoded);
+
+        let err = ApiErrorEnvelope::new("CLIENT_SUSPENDED", "Client is suspended");
+        let err_json = serde_json::to_string(&err).unwrap();
+        let err_decoded: ApiErrorEnvelope = serde_json::from_str(&err_json).unwrap();
+        assert_eq!(err, err_decoded);
+    }
+}
