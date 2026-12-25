@@ -37,5 +37,6 @@ zeroize.workspace = true
 [dev-dependencies]
 elyvienne-core = { path = "../elyvienne-core" }
 tempfile = "3"
+rcgen = "0.13"
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"

@@ -1,0 +1,26 @@
+[Unit]
+Description=Elyvienne Core Centralized Authorization & Key Management Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=elyvienne
+Group=elyvienne
+EnvironmentFile=/etc/elyvienne/core.env
+ExecStart=/usr/local/bin/elyvienne-core
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/elyvienne
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

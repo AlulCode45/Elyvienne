@@ -1,0 +1,26 @@
+[Unit]
+Description=Elyvienne Agent In-Memory Decryption Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=elyvienne-agent
+Group=elyvienne-agent
+EnvironmentFile=/etc/elyvienne/agent.env
+ExecStart=/usr/local/bin/elyvienne-agent
+Restart=on-failure
+RestartSec=2
+
+# Hardening — Agent never writes decrypted files to disk
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/var/www/elyvienne-enc /etc/elyvienne/tls
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target
