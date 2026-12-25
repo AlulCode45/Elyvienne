@@ -15,8 +15,8 @@ use elyvienne_common::api::{
     AuditLogItem, AuthenticateRequest, AuthenticateResponse, AuthorizationLogItem,
     ClientKeySummary, ClientStatusResponse, ClientSummary, CreateClientRequest,
     CreateClientResponse, DashboardOverviewResponse, DecryptAuthorizeRequest,
-    DecryptAuthorizeResponse, KeyRotateRequest, KeyRotateResponse, RevokeClientRequest,
-    RevokeClientResponse, UpdateClientStatusRequest,
+    DecryptAuthorizeResponse, KeyExportRequest, KeyExportResponse, KeyRotateRequest,
+    KeyRotateResponse, RevokeClientRequest, RevokeClientResponse, UpdateClientStatusRequest,
 };
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_crypto::{
@@ -63,6 +63,10 @@ pub fn build_router(state: Arc<CoreState>) -> Router {
         .route(
             "/api/v1/clients/{client_id}/keys/rotate",
             post(rotate_client_key),
+        )
+        .route(
+            "/api/v1/clients/{client_id}/keys/export",
+            post(export_client_key),
         )
         .route("/api/v1/clients/{client_id}/revoke", post(revoke_client))
         .with_state(state)
@@ -519,6 +523,52 @@ async fn rotate_client_key(
         previous_key_version: prev_ver,
         new_key_version: new_ver,
         previous_key_status: prev_status,
+    }))
+}
+
+async fn export_client_key(
+    State(state): State<Arc<CoreState>>,
+    headers: HeaderMap,
+    Path(client_id): Path<String>,
+    Json(req): Json<KeyExportRequest>,
+) -> Result<Json<KeyExportResponse>, CoreError> {
+    verify_admin_token(&state, &headers)?;
+    let _ = state.repo.get_client(&client_id).await?;
+
+    let key_version = match req.key_version {
+        Some(v) => v,
+        None => state.repo.get_active_key_version(&client_id).await?,
+    };
+
+    let key_record = state.repo.get_client_key(&client_id, key_version).await?;
+    if key_record.status == KeyStatus::Revoked {
+        return Err(CoreError::forbidden(
+            "KEY_REVOKED",
+            format!("key version {key_version} has been revoked"),
+        ));
+    }
+
+    let kek = state
+        .master_key
+        .unwrap_kek(&key_record.wrapped_kek)
+        .map_err(|e| CoreError::Internal(format!("KEK unwrap failed: {e}")))?;
+
+    state
+        .repo
+        .record_audit_log(
+            "KEY_EXPORT",
+            Some(&client_id),
+            None,
+            "admin",
+            "SUCCESS",
+            &json!({ "key_version": key_version }),
+        )
+        .await?;
+
+    Ok(Json(KeyExportResponse {
+        client_id,
+        key_version,
+        kek_hex: hex::encode(kek.as_bytes()),
     }))
 }
 

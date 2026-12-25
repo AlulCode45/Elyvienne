@@ -6,8 +6,8 @@ use chrono::Utc;
 use elyvienne_common::api::{
     ApiErrorEnvelope, AuthenticateRequest, AuthenticateResponse, ClientStatusResponse,
     CreateClientRequest, CreateClientResponse, DecryptAuthorizeRequest, DecryptAuthorizeResponse,
-    KeyRotateRequest, KeyRotateResponse, RevokeClientRequest, RevokeClientResponse,
-    UpdateClientStatusRequest,
+    KeyExportRequest, KeyExportResponse, KeyRotateRequest, KeyRotateResponse, RevokeClientRequest,
+    RevokeClientResponse, UpdateClientStatusRequest,
 };
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_core::db::CoreRepository;
@@ -606,4 +606,39 @@ async fn replay_signature_mtls_and_admin_auth_checks() {
         assert!(!log.detail_json.contains("wrapped_kek"));
         assert!(!log.detail_json.contains("wrapped_dek"));
     }
+}
+
+#[tokio::test]
+async fn admin_key_export_endpoint_test() {
+    let h = setup_harness(false).await;
+    let agent_signer = SigningKeyPair::generate();
+    register_client(&h, "client_exp", &agent_signer).await;
+
+    // Missing/wrong admin token -> 401
+    let (status, _) = send_json(
+        &h.app,
+        "POST",
+        "/api/v1/clients/client_exp/keys/export",
+        Some(serde_json::to_value(KeyExportRequest { key_version: None }).unwrap()),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Valid admin token -> returns KEK hex for active version 1
+    let (status, bytes) = send_json(
+        &h.app,
+        "POST",
+        "/api/v1/clients/client_exp/keys/export",
+        Some(serde_json::to_value(KeyExportRequest { key_version: None }).unwrap()),
+        Some(ADMIN_TOKEN),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let resp: KeyExportResponse = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(resp.client_id, "client_exp");
+    assert_eq!(resp.key_version, 1);
+    assert_eq!(resp.kek_hex.len(), 64);
 }

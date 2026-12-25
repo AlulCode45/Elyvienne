@@ -64,6 +64,19 @@ pub struct KeyRotateResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeyExportRequest {
+    #[serde(default)]
+    pub key_version: Option<KeyVersion>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeyExportResponse {
+    pub client_id: String,
+    pub key_version: KeyVersion,
+    pub kek_hex: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RevokeClientRequest {
     pub reason: String,
 }

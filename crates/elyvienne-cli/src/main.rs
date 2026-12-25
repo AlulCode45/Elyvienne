@@ -265,6 +265,13 @@ fn encrypt_directory(
                 chunk_size,
             )?;
         } else if path.is_file() {
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == ".DS_Store")
+            {
+                continue;
+            }
             let rel = path.strip_prefix(root)?;
             let rel_unix = rel
                 .iter()
