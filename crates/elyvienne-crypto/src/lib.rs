@@ -2,6 +2,7 @@ pub mod engine;
 pub mod error;
 pub mod format;
 pub mod keys;
+pub mod signing;
 
 pub use engine::{
     EncryptParams, InMemoryDecryptor, build_chunk_aad, derive_chunk_nonce, encrypt_bytes,
@@ -15,4 +16,8 @@ pub use format::{
 pub use keys::{
     ClientKek, DataEncryptionKey, MasterKey, SecretKey32, SigningKeyPair,
     TransportEphemeralKeyPair, VersionedKek, verify_signature, wrap_dek_for_transport,
+};
+pub use signing::{
+    canonical_authenticate_payload, canonical_authorize_request_payload,
+    canonical_authorize_response_payload,
 };

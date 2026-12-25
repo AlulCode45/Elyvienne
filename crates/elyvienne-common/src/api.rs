@@ -85,6 +85,15 @@ pub struct CreateClientRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CreateClientResponse {
+    pub client_id: String,
+    pub name: String,
+    pub status: ClientStatus,
+    pub active_key_version: KeyVersion,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UpdateClientStatusRequest {
     pub status: ClientStatus,
 }

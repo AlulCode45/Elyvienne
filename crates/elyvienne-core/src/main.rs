@@ -1,0 +1,98 @@
+use anyhow::{Context, Result, bail};
+use elyvienne_core::db::CoreRepository;
+use elyvienne_core::replay::ReplayCache;
+use elyvienne_core::routes::build_router;
+use elyvienne_core::state::CoreState;
+use elyvienne_core::tls::{build_mtls_server_config, serve_mtls};
+use elyvienne_crypto::{MasterKey, SigningKeyPair};
+use std::env;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tracing_subscriber::EnvFilter;
+use zeroize::Zeroizing;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .json()
+        .init();
+
+    let bind_addr = env::var("ELYVIENNE_CORE_BIND").unwrap_or_else(|_| "0.0.0.0:8443".to_string());
+    let database_url =
+        env::var("ELYVIENNE_DATABASE_URL").unwrap_or_else(|_| "sqlite://elyvienne_core.db".to_string());
+
+    let master_key_hex = env::var("ELYVIENNE_MASTER_KEY_HEX")
+        .context("ELYVIENNE_MASTER_KEY_HEX environment variable is required")?;
+    let master_key =
+        MasterKey::from_hex(&master_key_hex).context("invalid ELYVIENNE_MASTER_KEY_HEX")?;
+
+    let signing_key_hex = env::var("ELYVIENNE_CORE_SIGNING_KEY_HEX")
+        .context("ELYVIENNE_CORE_SIGNING_KEY_HEX environment variable is required")?;
+    let core_signing_key = SigningKeyPair::from_hex(&signing_key_hex)
+        .context("invalid ELYVIENNE_CORE_SIGNING_KEY_HEX")?;
+
+    let admin_token = Zeroizing::new(
+        env::var("ELYVIENNE_ADMIN_TOKEN")
+            .context("ELYVIENNE_ADMIN_TOKEN environment variable is required")?,
+    );
+
+    let auth_lease_secs: i64 = env::var("ELYVIENNE_AUTH_LEASE_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+
+    let allow_insecure_http = env::var("ELYVIENNE_ALLOW_INSECURE_HTTP")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
+
+    let repo = CoreRepository::connect_and_migrate(&database_url).await?;
+    let state = Arc::new(CoreState {
+        repo,
+        master_key,
+        core_signing_key,
+        admin_token,
+        replay_cache: ReplayCache::default(),
+        auth_lease_secs,
+        require_mtls: !allow_insecure_http,
+    });
+
+    let app = build_router(state);
+    let listener = TcpListener::bind(&bind_addr)
+        .await
+        .with_context(|| format!("failed to bind {bind_addr}"))?;
+
+    if allow_insecure_http {
+        tracing::warn!(
+            bind = %bind_addr,
+            "starting Elyvienne Core in INSECURE HTTP dev mode (mTLS disabled)"
+        );
+        axum::serve(listener, app).await?;
+    } else {
+        let ca_cert = PathBuf::from(
+            env::var("ELYVIENNE_TLS_CA_CERT")
+                .context("ELYVIENNE_TLS_CA_CERT is required when mTLS is enabled")?,
+        );
+        let server_cert = PathBuf::from(
+            env::var("ELYVIENNE_TLS_SERVER_CERT")
+                .context("ELYVIENNE_TLS_SERVER_CERT is required when mTLS is enabled")?,
+        );
+        let server_key = PathBuf::from(
+            env::var("ELYVIENNE_TLS_SERVER_KEY")
+                .context("ELYVIENNE_TLS_SERVER_KEY is required when mTLS is enabled")?,
+        );
+
+        if !ca_cert.exists() || !server_cert.exists() || !server_key.exists() {
+            bail!("one or more TLS certificate/key files do not exist");
+        }
+
+        let tls_config = build_mtls_server_config(&ca_cert, &server_cert, &server_key)?;
+        tracing::info!(bind = %bind_addr, "starting Elyvienne Core with TLS 1.3 mTLS");
+        serve_mtls(listener, tls_config, app).await?;
+    }
+
+    Ok(())
+}
