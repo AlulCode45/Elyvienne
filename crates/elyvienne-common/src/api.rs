@@ -99,6 +99,66 @@ pub struct UpdateClientStatusRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DashboardOverviewResponse {
+    pub total_clients: i64,
+    pub active_clients: i64,
+    pub suspended_clients: i64,
+    pub revoked_clients: i64,
+    pub expired_clients: i64,
+    pub total_authorizations: i64,
+    pub successful_decryptions: i64,
+    pub failed_authorizations: i64,
+    pub key_rotations_count: i64,
+    pub server_time: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClientSummary {
+    pub client_id: String,
+    pub name: String,
+    pub status: ClientStatus,
+    pub active_key_version: KeyVersion,
+    pub mtls_cert_sha256: String,
+    pub expires_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClientKeySummary {
+    pub key_version: KeyVersion,
+    pub status: KeyStatus,
+    pub created_at: String,
+    pub rotated_at: Option<String>,
+    pub revoked_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuthorizationLogItem {
+    pub authorization_id: String,
+    pub client_id: String,
+    pub resource_id: String,
+    pub key_version: KeyVersion,
+    pub request_id: String,
+    pub decision: String,
+    pub deny_reason: Option<String>,
+    pub issued_at: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditLogItem {
+    pub id: i64,
+    pub event_type: String,
+    pub client_id: Option<String>,
+    pub resource_id: Option<String>,
+    pub actor: String,
+    pub outcome: String,
+    pub detail_json: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ApiErrorEnvelope {
     pub error: ApiErrorBody,
 }

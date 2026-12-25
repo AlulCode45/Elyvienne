@@ -168,13 +168,19 @@ Every `.enc` file consists of a big-endian binary header followed by $N = \max(1
 | Method & Path | Auth | Purpose |
 |---|---|---|
 | `GET /healthz` | Public | Health check |
+| `GET /dashboard` | Public UI (Token Gate) | Embedded Web Administrative Dashboard |
 | `POST /api/v1/agent/authenticate` | mTLS + Ed25519 | Verify Agent identity & client status |
 | `POST /api/v1/decrypt/authorize` | mTLS + Ed25519 | Authorize resource & return ephemerally wrapped DEK |
+| `GET /api/v1/admin/overview` | Admin Bearer | Dashboard KPI metrics & counts |
+| `GET /api/v1/clients` | Admin Bearer | List all registered clients |
 | `POST /api/v1/clients` | Admin Bearer | Register client & provision KEK v1 |
+| `GET /api/v1/clients/{client_id}/keys` | Admin Bearer | List client key versions (metadata only) |
 | `GET /api/v1/clients/{client_id}/status` | Admin Bearer | Query client status & active key version |
 | `PATCH /api/v1/clients/{client_id}/status` | Admin Bearer | Update status (`ACTIVE`, `SUSPENDED`, `EXPIRED`) |
 | `POST /api/v1/clients/{client_id}/keys/rotate` | Admin Bearer | Rotate client KEK (normal or emergency) |
 | `POST /api/v1/clients/{client_id}/revoke` | Admin Bearer | Permanently revoke client & all keys |
+| `GET /api/v1/authorizations` | Admin Bearer | List decryption authorization decisions |
+| `GET /api/v1/audit-logs` | Admin Bearer | Query security audit logs |
 
 ---
 
@@ -242,7 +248,7 @@ cargo run -p elyvienne-cli -- verify --input /var/www/elyvienne-enc/index.html.e
 - [x] **Phase 2:** Elyvienne Core (SQLite, mTLS TLS 1.3, replay protection, rotation, revocation, audit logs)
 - [x] **Phase 3:** Elyvienne Agent (in-memory streaming, `Range`/`HEAD`, LRU cache, fail-closed)
 - [x] **Phase 4:** Nginx Integration & TLS 1.3 mTLS End-to-End Verification
-- [ ] **Phase 5:** Web Administrative Dashboard
+- [x] **Phase 5:** Web Administrative Dashboard (`/dashboard` + Admin Read APIs)
 - [ ] **Phase 6:** Production Readiness (load testing, PostgreSQL clustering, external audit)
 
 ---

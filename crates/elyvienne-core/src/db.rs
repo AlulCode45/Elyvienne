@@ -1,5 +1,8 @@
 use crate::error::CoreError;
 use chrono::{DateTime, Utc};
+use elyvienne_common::api::{
+    AuditLogItem, AuthorizationLogItem, ClientKeySummary, ClientSummary, DashboardOverviewResponse,
+};
 use elyvienne_common::domain::{ClientStatus, KeyStatus, KeyVersion};
 use elyvienne_crypto::{ClientKek, MasterKey};
 use sqlx::SqlitePool;
@@ -24,6 +27,31 @@ type AuditLogRow = (
     Option<String>,
     String,
     String,
+    String,
+    String,
+);
+
+type ClientListRow = (
+    String,
+    String,
+    String,
+    i64,
+    String,
+    Option<String>,
+    String,
+    String,
+);
+
+type ClientKeySummaryRow = (i64, String, String, Option<String>, Option<String>);
+
+type AuthorizationRow = (
+    String,
+    String,
+    String,
+    i64,
+    String,
+    String,
+    Option<String>,
     String,
     String,
 );
@@ -483,6 +511,213 @@ impl CoreRepository {
             .map(
                 |(id, event_type, client_id, resource_id, actor, outcome, detail_json, created_at)| {
                     AuditLogRecord {
+                        id,
+                        event_type,
+                        client_id,
+                        resource_id,
+                        actor,
+                        outcome,
+                        detail_json,
+                        created_at,
+                    }
+                },
+            )
+            .collect())
+    }
+
+    pub async fn get_dashboard_overview(&self) -> Result<DashboardOverviewResponse, CoreError> {
+        let (total_clients, active_clients, suspended_clients, revoked_clients, expired_clients): (
+            i64,
+            i64,
+            i64,
+            i64,
+            i64,
+        ) = sqlx::query_as(
+            "SELECT
+                COUNT(*),
+                COALESCE(SUM(CASE WHEN status = 'ACTIVE' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'SUSPENDED' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'REVOKED' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'EXPIRED' THEN 1 ELSE 0 END), 0)
+             FROM clients",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        let (total_authorizations, successful_decryptions, failed_authorizations): (i64, i64, i64) =
+            sqlx::query_as(
+                "SELECT
+                    COUNT(*),
+                    COALESCE(SUM(CASE WHEN decision = 'ALLOW' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN decision = 'DENY' THEN 1 ELSE 0 END), 0)
+                 FROM authorizations",
+            )
+            .fetch_one(&self.pool)
+            .await?;
+
+        let (key_rotations_count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM audit_logs WHERE event_type = 'KEY_ROTATE'")
+                .fetch_one(&self.pool)
+                .await?;
+
+        Ok(DashboardOverviewResponse {
+            total_clients,
+            active_clients,
+            suspended_clients,
+            revoked_clients,
+            expired_clients,
+            total_authorizations,
+            successful_decryptions,
+            failed_authorizations,
+            key_rotations_count,
+            server_time: now_rfc3339(),
+        })
+    }
+
+    pub async fn list_clients(&self) -> Result<Vec<ClientSummary>, CoreError> {
+        let rows: Vec<ClientListRow> = sqlx::query_as(
+            "SELECT
+                c.client_id,
+                c.name,
+                c.status,
+                COALESCE(
+                    (SELECT MAX(k.key_version) FROM client_keys k WHERE k.client_id = c.client_id AND k.status = 'ACTIVE'),
+                    (SELECT COALESCE(MAX(k.key_version), 0) FROM client_keys k WHERE k.client_id = c.client_id)
+                ) AS active_key_version,
+                c.mtls_cert_sha256,
+                c.expires_at,
+                c.created_at,
+                c.updated_at
+             FROM clients c
+             ORDER BY c.created_at DESC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(
+                |(
+                    client_id,
+                    name,
+                    status_str,
+                    active_key_version,
+                    mtls_cert_sha256,
+                    expires_at,
+                    created_at,
+                    updated_at,
+                )| {
+                    Ok(ClientSummary {
+                        client_id,
+                        name,
+                        status: parse_client_status(&status_str)?,
+                        active_key_version: active_key_version as KeyVersion,
+                        mtls_cert_sha256,
+                        expires_at,
+                        created_at,
+                        updated_at,
+                    })
+                },
+            )
+            .collect()
+    }
+
+    pub async fn list_client_keys(&self, client_id: &str) -> Result<Vec<ClientKeySummary>, CoreError> {
+        let _ = self.get_client(client_id).await?;
+        let rows: Vec<ClientKeySummaryRow> = sqlx::query_as(
+            "SELECT key_version, status, created_at, rotated_at, revoked_at
+             FROM client_keys
+             WHERE client_id = ?
+             ORDER BY key_version DESC",
+        )
+        .bind(client_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|(kv, status_str, created_at, rotated_at, revoked_at)| {
+                Ok(ClientKeySummary {
+                    key_version: kv as KeyVersion,
+                    status: parse_key_status(&status_str)?,
+                    created_at,
+                    rotated_at,
+                    revoked_at,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn list_authorizations(
+        &self,
+        client_id: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<AuthorizationLogItem>, CoreError> {
+        let capped_limit = limit.clamp(1, 500);
+        let rows: Vec<AuthorizationRow> = sqlx::query_as(
+            "SELECT authorization_id, client_id, resource_id, key_version, request_id, decision, deny_reason, issued_at, expires_at
+             FROM authorizations
+             WHERE (?1 IS NULL OR client_id = ?1)
+             ORDER BY issued_at DESC
+             LIMIT ?2",
+        )
+        .bind(client_id)
+        .bind(capped_limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(
+                |(
+                    authorization_id,
+                    client_id,
+                    resource_id,
+                    key_version,
+                    request_id,
+                    decision,
+                    deny_reason,
+                    issued_at,
+                    expires_at,
+                )| AuthorizationLogItem {
+                    authorization_id,
+                    client_id,
+                    resource_id,
+                    key_version: key_version as KeyVersion,
+                    request_id,
+                    decision,
+                    deny_reason,
+                    issued_at,
+                    expires_at,
+                },
+            )
+            .collect())
+    }
+
+    pub async fn list_audit_logs_filtered(
+        &self,
+        client_id: Option<&str>,
+        event_type: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<AuditLogItem>, CoreError> {
+        let capped_limit = limit.clamp(1, 500);
+        let rows: Vec<AuditLogRow> = sqlx::query_as(
+            "SELECT id, event_type, client_id, resource_id, actor, outcome, detail_json, created_at
+             FROM audit_logs
+             WHERE (?1 IS NULL OR client_id = ?1)
+               AND (?2 IS NULL OR event_type = ?2)
+             ORDER BY id DESC
+             LIMIT ?3",
+        )
+        .bind(client_id)
+        .bind(event_type)
+        .bind(capped_limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(
+                |(id, event_type, client_id, resource_id, actor, outcome, detail_json, created_at)| {
+                    AuditLogItem {
                         id,
                         event_type,
                         client_id,

@@ -1,8 +1,9 @@
+use crate::dashboard::dashboard_routes;
 use crate::db::{ClientRecord, is_expired, now_rfc3339};
 use crate::error::CoreError;
 use crate::state::CoreState;
 use crate::tls::PeerCertFingerprint;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
@@ -10,10 +11,13 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use chrono::{Duration, Utc};
 use elyvienne_common::api::{
-    AuthenticateRequest, AuthenticateResponse, ClientStatusResponse, CreateClientRequest,
-    CreateClientResponse, DecryptAuthorizeRequest, DecryptAuthorizeResponse, KeyRotateRequest,
-    KeyRotateResponse, RevokeClientRequest, RevokeClientResponse, UpdateClientStatusRequest,
+    AuditLogItem, AuthenticateRequest, AuthenticateResponse, AuthorizationLogItem,
+    ClientKeySummary, ClientStatusResponse, ClientSummary, CreateClientRequest,
+    CreateClientResponse, DashboardOverviewResponse, DecryptAuthorizeRequest,
+    DecryptAuthorizeResponse, KeyRotateRequest, KeyRotateResponse, RevokeClientRequest,
+    RevokeClientResponse, UpdateClientStatusRequest,
 };
+use serde::Deserialize;
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_crypto::{
     WRAPPED_DEK_LEN, canonical_authenticate_payload, canonical_authorize_request_payload,
@@ -24,12 +28,33 @@ use std::sync::Arc;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
+#[derive(Debug, Deserialize)]
+pub struct AuthorizationsQuery {
+    pub client_id: Option<String>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuditLogsQuery {
+    pub client_id: Option<String>,
+    pub event_type: Option<String>,
+    pub limit: Option<i64>,
+}
+
 pub fn build_router(state: Arc<CoreState>) -> Router {
     Router::new()
+        .merge(dashboard_routes())
         .route("/healthz", get(healthz))
         .route("/api/v1/agent/authenticate", post(agent_authenticate))
         .route("/api/v1/decrypt/authorize", post(decrypt_authorize))
-        .route("/api/v1/clients", post(create_client))
+        .route("/api/v1/admin/overview", get(admin_overview))
+        .route(
+            "/api/v1/clients",
+            get(list_clients).post(create_client),
+        )
+        .route("/api/v1/clients/{client_id}/keys", get(list_client_keys))
+        .route("/api/v1/authorizations", get(list_authorizations))
+        .route("/api/v1/audit-logs", get(list_audit_logs))
         .route("/api/v1/clients/{client_id}/status", get(get_client_status))
         .route(
             "/api/v1/clients/{client_id}/status",
@@ -489,6 +514,62 @@ async fn revoke_client(
         client_id: updated.client_id,
         status: updated.status,
     }))
+}
+
+async fn admin_overview(
+    State(state): State<Arc<CoreState>>,
+    headers: HeaderMap,
+) -> Result<Json<DashboardOverviewResponse>, CoreError> {
+    verify_admin_token(&state, &headers)?;
+    let overview = state.repo.get_dashboard_overview().await?;
+    Ok(Json(overview))
+}
+
+async fn list_clients(
+    State(state): State<Arc<CoreState>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<ClientSummary>>, CoreError> {
+    verify_admin_token(&state, &headers)?;
+    let clients = state.repo.list_clients().await?;
+    Ok(Json(clients))
+}
+
+async fn list_client_keys(
+    State(state): State<Arc<CoreState>>,
+    headers: HeaderMap,
+    Path(client_id): Path<String>,
+) -> Result<Json<Vec<ClientKeySummary>>, CoreError> {
+    verify_admin_token(&state, &headers)?;
+    let keys = state.repo.list_client_keys(&client_id).await?;
+    Ok(Json(keys))
+}
+
+async fn list_authorizations(
+    State(state): State<Arc<CoreState>>,
+    headers: HeaderMap,
+    Query(query): Query<AuthorizationsQuery>,
+) -> Result<Json<Vec<AuthorizationLogItem>>, CoreError> {
+    verify_admin_token(&state, &headers)?;
+    let cid = query.client_id.as_deref().filter(|s| !s.trim().is_empty());
+    let limit = query.limit.unwrap_or(100);
+    let items = state.repo.list_authorizations(cid, limit).await?;
+    Ok(Json(items))
+}
+
+async fn list_audit_logs(
+    State(state): State<Arc<CoreState>>,
+    headers: HeaderMap,
+    Query(query): Query<AuditLogsQuery>,
+) -> Result<Json<Vec<AuditLogItem>>, CoreError> {
+    verify_admin_token(&state, &headers)?;
+    let cid = query.client_id.as_deref().filter(|s| !s.trim().is_empty());
+    let evt = query.event_type.as_deref().filter(|s| !s.trim().is_empty());
+    let limit = query.limit.unwrap_or(100);
+    let items = state
+        .repo
+        .list_audit_logs_filtered(cid, evt, limit)
+        .await?;
+    Ok(Json(items))
 }
 
 fn verify_admin_token(state: &CoreState, headers: &HeaderMap) -> Result<(), CoreError> {

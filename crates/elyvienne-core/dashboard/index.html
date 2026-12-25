@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Elyvienne Core — Administrative Dashboard</title>
+  <link rel="stylesheet" href="/dashboard/style.css" />
+</head>
+<body>
+  <div id="auth-gate" class="auth-gate">
+    <div class="auth-card">
+      <div class="brand-lockup">
+        <span class="brand-dot"></span>
+        <h1>Elyvienne Core</h1>
+      </div>
+      <p class="subtitle">Centralized Cryptographic Authorization Console</p>
+      <form id="login-form">
+        <label for="admin-token-input">Administrator Bearer Token</label>
+        <input id="admin-token-input" type="password" autocomplete="off" placeholder="Enter ELYVIENNE_ADMIN_TOKEN" required />
+        <button type="submit" class="btn btn-primary btn-full">Authenticate</button>
+        <p id="login-error" class="error-text" hidden></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-dot"></span>
+        <span class="brand-title">Elyvienne Core</span>
+        <span class="badge badge-neutral">Admin Console</span>
+      </div>
+      <nav class="tabs" aria-label="Dashboard sections">
+        <button class="tab active" data-tab="overview">Overview</button>
+        <button class="tab" data-tab="clients">Clients &amp; Keys</button>
+        <button class="tab" data-tab="authorizations">Authorizations</button>
+        <button class="tab" data-tab="audit">Audit Logs</button>
+      </nav>
+      <div class="topbar-right">
+        <button id="refresh-btn" class="btn btn-ghost">Refresh</button>
+        <button id="logout-btn" class="btn btn-ghost">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <div id="toast" class="toast" hidden></div>
+
+      <!-- OVERVIEW TAB -->
+      <section id="tab-overview" class="tab-panel active">
+        <div class="section-header">
+          <div>
+            <h2>System Overview</h2>
+            <p class="muted" id="overview-timestamp">Server time: —</p>
+          </div>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Total Clients</span>
+            <span class="kpi-value" id="kpi-total-clients">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Active Clients</span>
+            <span class="kpi-value text-success" id="kpi-active-clients">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Suspended Clients</span>
+            <span class="kpi-value text-warn" id="kpi-suspended-clients">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Revoked Clients</span>
+            <span class="kpi-value text-danger" id="kpi-revoked-clients">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Total Authorizations</span>
+            <span class="kpi-value" id="kpi-total-auth">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Successful Decryptions</span>
+            <span class="kpi-value text-success" id="kpi-allow-auth">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Failed Authorizations</span>
+            <span class="kpi-value text-danger" id="kpi-deny-auth">0</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Key Rotations</span>
+            <span class="kpi-value text-accent" id="kpi-rotations">0</span>
+          </div>
+        </div>
+
+        <div class="panel chart-panel">
+          <h3>Client &amp; Authorization Distribution</h3>
+          <div class="bars-grid">
+            <div class="bar-group">
+              <div class="bar-label-row"><span>Client Status Breakdown</span><span id="bar-client-summary" class="muted"></span></div>
+              <div class="stacked-bar" id="client-status-bar"></div>
+            </div>
+            <div class="bar-group">
+              <div class="bar-label-row"><span>Authorization Decisions (ALLOW vs DENY)</span><span id="bar-auth-summary" class="muted"></span></div>
+              <div class="stacked-bar" id="auth-decision-bar"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CLIENTS TAB -->
+      <section id="tab-clients" class="tab-panel" hidden>
+        <div class="section-header">
+          <div>
+            <h2>Registered Clients</h2>
+            <p class="muted">Manage client authorization status, KEK rotation, and permanent revocation.</p>
+          </div>
+          <div class="actions-row">
+            <input id="client-search" type="search" placeholder="Search client_id or name..." />
+            <button id="open-register-btn" class="btn btn-primary">+ Register Client</button>
+          </div>
+        </div>
+        <div class="panel table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Client ID</th>
+                <th>Name</th>
+                <th>Status</th>
+                <th>Active KEK</th>
+                <th>mTLS Fingerprint (SHA-256)</th>
+                <th>Updated</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="clients-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- AUTHORIZATIONS TAB -->
+      <section id="tab-authorizations" class="tab-panel" hidden>
+        <div class="section-header">
+          <div>
+            <h2>Decryption Authorizations</h2>
+            <p class="muted">Recent authorization leases and denials issued by Core.</p>
+          </div>
+          <div class="actions-row">
+            <input id="auth-filter-client" type="text" placeholder="Filter by client_id" />
+            <button id="auth-filter-btn" class="btn btn-ghost">Apply</button>
+          </div>
+        </div>
+        <div class="panel table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Decision</th>
+                <th>Client ID</th>
+                <th>Resource</th>
+                <th>Key Ver</th>
+                <th>Deny Reason</th>
+                <th>Issued At</th>
+                <th>Expires At</th>
+              </tr>
+            </thead>
+            <tbody id="auth-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- AUDIT LOGS TAB -->
+      <section id="tab-audit" class="tab-panel" hidden>
+        <div class="section-header">
+          <div>
+            <h2>Security Audit Logs</h2>
+            <p class="muted">Append-only audit trail (cryptographic keys are never logged).</p>
+          </div>
+          <div class="actions-row">
+            <input id="audit-filter-client" type="text" placeholder="Filter by client_id" />
+            <select id="audit-filter-event">
+              <option value="">All Event Types</option>
+              <option value="AUTH_SUCCESS">AUTH_SUCCESS</option>
+              <option value="AUTH_FAIL">AUTH_FAIL</option>
+              <option value="DECRYPT_ALLOW">DECRYPT_ALLOW</option>
+              <option value="DECRYPT_DENY">DECRYPT_DENY</option>
+              <option value="CLIENT_CREATED">CLIENT_CREATED</option>
+              <option value="STATUS_CHANGE">STATUS_CHANGE</option>
+              <option value="KEY_ROTATE">KEY_ROTATE</option>
+              <option value="CLIENT_REVOKE">CLIENT_REVOKE</option>
+            </select>
+            <button id="audit-filter-btn" class="btn btn-ghost">Apply</button>
+          </div>
+        </div>
+        <div class="panel table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Event</th>
+                <th>Outcome</th>
+                <th>Client ID</th>
+                <th>Resource</th>
+                <th>Actor</th>
+                <th>Details</th>
+                <th>Timestamp</th>
+              </tr>
+            </thead>
+            <tbody id="audit-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- REGISTER CLIENT MODAL -->
+  <div id="register-modal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Register New Client</h3>
+        <button class="btn btn-ghost close-modal" data-close="register-modal">Close</button>
+      </div>
+      <form id="register-client-form" class="modal-body">
+        <label>Client ID
+          <input name="client_id" required placeholder="e.g. client_prod_01" />
+        </label>
+        <label>Display Name
+          <input name="name" required placeholder="e.g. Production Storefront" />
+        </label>
+        <label>mTLS Certificate SHA-256 (64 hex chars)
+          <input name="mtls_cert_sha256" required minlength="64" maxlength="64" placeholder="64-char hex fingerprint" />
+        </label>
+        <label>Agent Ed25519 Public Key (64 hex chars)
+          <input name="ed25519_public_key" required minlength="64" maxlength="64" placeholder="64-char hex public key" />
+        </label>
+        <label>Expires At (Optional ISO-8601 UTC)
+          <input name="expires_at" placeholder="2027-12-31T23:59:59Z" />
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost close-modal" data-close="register-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Register Client</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- KEYS & ROTATE MODAL -->
+  <div id="keys-modal" class="modal-backdrop" hidden>
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <h3>Key Versions — <span id="keys-modal-client" class="mono"></span></h3>
+        <button class="btn btn-ghost close-modal" data-close="keys-modal">Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="actions-row" style="justify-content: space-between; margin-bottom: 12px;">
+          <button id="rotate-normal-btn" class="btn btn-primary">Rotate Key (Zero-Downtime)</button>
+          <button id="rotate-emergency-btn" class="btn btn-danger">Emergency Rotate (Revoke Old)</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Version</th>
+                <th>Status</th>
+                <th>Created At</th>
+                <th>Rotated At</th>
+                <th>Revoked At</th>
+              </tr>
+            </thead>
+            <tbody id="keys-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/dashboard/app.js"></script>
+</body>
+</html>
