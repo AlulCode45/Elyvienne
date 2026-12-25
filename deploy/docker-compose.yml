@@ -1,0 +1,56 @@
+services:
+  elyvienne-core:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["/usr/local/bin/elyvienne-core"]
+    environment:
+      ELYVIENNE_CORE_BIND: "0.0.0.0:8443"
+      ELYVIENNE_DATABASE_URL: "sqlite:///var/lib/elyvienne/core.db"
+      ELYVIENNE_MASTER_KEY_HEX: "${ELYVIENNE_MASTER_KEY_HEX}"
+      ELYVIENNE_CORE_SIGNING_KEY_HEX: "${ELYVIENNE_CORE_SIGNING_KEY_HEX}"
+      ELYVIENNE_ADMIN_TOKEN: "${ELYVIENNE_ADMIN_TOKEN}"
+      ELYVIENNE_TLS_CA_CERT: "/etc/elyvienne/tls/ca.crt"
+      ELYVIENNE_TLS_SERVER_CERT: "/etc/elyvienne/tls/core.crt"
+      ELYVIENNE_TLS_SERVER_KEY: "/etc/elyvienne/tls/core.key"
+    volumes:
+      - core_data:/var/lib/elyvienne
+      - ./tls:/etc/elyvienne/tls:ro
+    ports:
+      - "8443:8443"
+    restart: unless-stopped
+
+  elyvienne-agent:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["/usr/local/bin/elyvienne-agent"]
+    depends_on:
+      - elyvienne-core
+    environment:
+      ELYVIENNE_AGENT_BIND: "0.0.0.0:8080"
+      ELYVIENNE_CLIENT_ID: "${ELYVIENNE_CLIENT_ID}"
+      ELYVIENNE_STORAGE_ROOT: "/var/www/elyvienne-enc"
+      ELYVIENNE_CORE_URL: "https://elyvienne-core:8443"
+      ELYVIENNE_AGENT_SIGNING_KEY_HEX: "${ELYVIENNE_AGENT_SIGNING_KEY_HEX}"
+      ELYVIENNE_CORE_PUBLIC_KEY_HEX: "${ELYVIENNE_CORE_PUBLIC_KEY_HEX}"
+      ELYVIENNE_TLS_CA_CERT: "/etc/elyvienne/tls/ca.crt"
+      ELYVIENNE_TLS_CLIENT_IDENTITY_PEM: "/etc/elyvienne/tls/agent-identity.pem"
+    volumes:
+      - ./enc-site:/var/www/elyvienne-enc:ro
+      - ./tls:/etc/elyvienne/tls:ro
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    depends_on:
+      - elyvienne-agent
+    ports:
+      - "443:443"
+    volumes:
+      - ./nginx/elyvienne.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./ssl:/etc/elyvienne/ssl:ro
+    restart: unless-stopped
+
+volumes:
+  core_data:

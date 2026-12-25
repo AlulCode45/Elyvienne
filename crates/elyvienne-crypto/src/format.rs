@@ -124,8 +124,7 @@ impl EncHeader {
         base_nonce.copy_from_slice(&fixed[24..36]);
 
         let client_id = read_utf8_field(reader, &mut raw, "client_id", 1, MAX_CLIENT_ID_LEN)?;
-        let resource_id =
-            read_utf8_field(reader, &mut raw, "resource_id", 1, MAX_RESOURCE_ID_LEN)?;
+        let resource_id = read_utf8_field(reader, &mut raw, "resource_id", 1, MAX_RESOURCE_ID_LEN)?;
         let content_type =
             read_utf8_field(reader, &mut raw, "content_type", 1, MAX_CONTENT_TYPE_LEN)?;
 
@@ -174,7 +173,11 @@ impl EncHeader {
         Ok(remaining.min(chunk_sz) as usize)
     }
 
-    pub fn chunk_file_offset(&self, header_len: usize, chunk_index: u64) -> Result<u64, CryptoError> {
+    pub fn chunk_file_offset(
+        &self,
+        header_len: usize,
+        chunk_index: u64,
+    ) -> Result<u64, CryptoError> {
         let total_chunks = self.chunk_count();
         if chunk_index >= total_chunks {
             return Err(CryptoError::ChunkIndexOutOfBounds(chunk_index));

@@ -1,14 +1,15 @@
 use crate::cache::{AuthCache, CacheKey};
 use crate::core_client::CoreClient;
 use crate::error::AgentError;
+use crate::metrics::AgentMetrics;
 use crate::path::resolve_enc_path;
 use axum::Json;
+use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::Router;
 use bytes::Bytes;
 use elyvienne_crypto::{EncHeader, InMemoryDecryptor, TAG_LEN};
 use serde_json::json;
@@ -17,6 +18,7 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
 
 pub struct AgentState {
@@ -24,17 +26,29 @@ pub struct AgentState {
     pub storage_root: PathBuf,
     pub core_client: CoreClient,
     pub auth_cache: AuthCache,
+    pub metrics: AgentMetrics,
 }
 
 pub fn build_agent_router(state: Arc<AgentState>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/metrics", get(prometheus_metrics))
         .fallback(handle_protected_request)
         .with_state(state)
 }
 
 async fn healthz() -> Json<serde_json::Value> {
     Json(json!({ "status": "ok" }))
+}
+
+async fn prometheus_metrics(State(state): State<Arc<AgentState>>) -> Response {
+    let body = state.metrics.render_prometheus();
+    let mut resp = (StatusCode::OK, body).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
+    );
+    resp
 }
 
 async fn handle_protected_request(
@@ -53,7 +67,18 @@ async fn handle_protected_request(
         .and_then(|v| v.to_str().ok())
         .map(ToString::to_string);
 
-    let (enc_path, _normalized_id) = resolve_enc_path(&state.storage_root, &req_path)?;
+    state.metrics.requests_total.fetch_add(1, Ordering::Relaxed);
+
+    let (enc_path, _normalized_id) = match resolve_enc_path(&state.storage_root, &req_path) {
+        Ok(v) => v,
+        Err(e) => {
+            state
+                .metrics
+                .fail_closed_total
+                .fetch_add(1, Ordering::Relaxed);
+            return Err(e);
+        }
+    };
 
     let file = File::open(&enc_path).map_err(|_| AgentError::NotFound)?;
     let mut reader = BufReader::new(file);
@@ -79,9 +104,27 @@ async fn handle_protected_request(
     };
 
     let dek = if let Some(cached) = state.auth_cache.get(&cache_key) {
+        state
+            .metrics
+            .cache_hits_total
+            .fetch_add(1, Ordering::Relaxed);
         cached.dek
     } else {
-        let (dek, auth_id, expires_at) = state.core_client.authorize_decryption(&header).await?;
+        state
+            .metrics
+            .cache_misses_total
+            .fetch_add(1, Ordering::Relaxed);
+        let (dek, auth_id, expires_at) = match state.core_client.authorize_decryption(&header).await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                state
+                    .metrics
+                    .fail_closed_total
+                    .fetch_add(1, Ordering::Relaxed);
+                return Err(e);
+            }
+        };
         state
             .auth_cache
             .insert(cache_key, dek.clone(), auth_id, expires_at);
@@ -107,6 +150,10 @@ async fn handle_protected_request(
             .decrypt_range(&mut reader, header_len, start, end_inclusive)
             .map_err(|e| AgentError::Internal(format!("range decryption failed: {e}")))?;
         let slice_len = slice.len() as u64;
+        state
+            .metrics
+            .bytes_decrypted_total
+            .fetch_add(slice_len, Ordering::Relaxed);
         let bytes = Bytes::copy_from_slice(&slice);
         let mut resp = Response::new(Body::from(bytes));
         *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
@@ -145,6 +192,10 @@ async fn handle_protected_request(
                 "unexpected trailing bytes after final chunk".to_string(),
             ));
         }
+        state
+            .metrics
+            .bytes_decrypted_total
+            .fetch_add(plaintext_size, Ordering::Relaxed);
         let bytes = Bytes::copy_from_slice(&chunk0_pt);
         let mut resp = Response::new(Body::from(bytes));
         *resp.status_mut() = StatusCode::OK;
@@ -198,6 +249,10 @@ async fn handle_protected_request(
         }
     });
 
+    state
+        .metrics
+        .bytes_decrypted_total
+        .fetch_add(plaintext_size, Ordering::Relaxed);
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|item| (item, rx))
     });

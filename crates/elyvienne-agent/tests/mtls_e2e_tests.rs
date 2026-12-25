@@ -1,14 +1,20 @@
 use elyvienne_agent::cache::AuthCache;
 use elyvienne_agent::core_client::{CoreClient, CoreMtlsConfig};
+use elyvienne_agent::metrics::AgentMetrics;
 use elyvienne_agent::proxy::{AgentState, build_agent_router};
 use elyvienne_common::domain::Algorithm;
 use elyvienne_core::db::CoreRepository;
+use elyvienne_core::metrics::CoreMetrics;
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
 use elyvienne_core::tls::{build_mtls_server_config, serve_mtls};
-use elyvienne_crypto::{DEFAULT_CHUNK_SIZE, EncryptParams, MasterKey, SigningKeyPair, encrypt_bytes};
-use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose};
+use elyvienne_crypto::{
+    DEFAULT_CHUNK_SIZE, EncryptParams, MasterKey, SigningKeyPair, encrypt_bytes,
+};
+use rcgen::{
+    BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose,
+};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
@@ -51,7 +57,9 @@ fn generate_test_pki(dir: &Path) -> MtlsPki {
     let mut wrong_params = CertificateParams::new(vec!["rogue_client".to_string()]).unwrap();
     wrong_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
     let wrong_key = KeyPair::generate().unwrap();
-    let wrong_cert = wrong_params.signed_by(&wrong_key, &ca_cert, &ca_key).unwrap();
+    let wrong_cert = wrong_params
+        .signed_by(&wrong_key, &ca_cert, &ca_key)
+        .unwrap();
 
     let ca_pem_path = dir.join("ca.crt");
     let server_cert_path = dir.join("server.crt");
@@ -159,6 +167,7 @@ async fn full_tls13_mtls_e2e_concurrency_rotation_and_revocation() {
         replay_cache: ReplayCache::default(),
         auth_lease_secs: 30,
         require_mtls: true,
+        metrics: CoreMetrics::default(),
     });
 
     // Encrypt multi-file site with key_version 1
@@ -236,6 +245,7 @@ async fn full_tls13_mtls_e2e_concurrency_rotation_and_revocation() {
         storage_root: site_dir.clone(),
         core_client,
         auth_cache: AuthCache::new(64, 15),
+        metrics: AgentMetrics::default(),
     });
     let agent_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agent_addr = agent_listener.local_addr().unwrap();

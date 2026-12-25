@@ -10,6 +10,7 @@ use elyvienne_common::api::{
 };
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_core::db::CoreRepository;
+use elyvienne_core::metrics::CoreMetrics;
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
@@ -37,6 +38,7 @@ async fn setup_app() -> (axum::Router, Arc<CoreState>) {
         replay_cache: ReplayCache::default(),
         auth_lease_secs: 30,
         require_mtls: false,
+        metrics: CoreMetrics::default(),
     });
     let app = build_router(state.clone());
     (app, state)
@@ -60,7 +62,11 @@ async fn send(
         Some(v) => Body::from(serde_json::to_vec(&v).unwrap()),
         None => Body::empty(),
     };
-    let resp = app.clone().oneshot(b.body(req_body).unwrap()).await.unwrap();
+    let resp = app
+        .clone()
+        .oneshot(b.body(req_body).unwrap())
+        .await
+        .unwrap();
     let status = resp.status();
     let headers = resp.headers().clone();
     let bytes = resp
@@ -250,7 +256,14 @@ async fn dashboard_overview_clients_keys_authorizations_and_audit_logs_e2e() {
     assert_eq!(st, StatusCode::OK);
 
     // 1. Verify /api/v1/admin/overview
-    let (st, _, bytes) = send(&app, "GET", "/api/v1/admin/overview", None, Some(ADMIN_TOKEN)).await;
+    let (st, _, bytes) = send(
+        &app,
+        "GET",
+        "/api/v1/admin/overview",
+        None,
+        Some(ADMIN_TOKEN),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
     let overview: DashboardOverviewResponse = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(overview.total_clients, 2);
@@ -267,7 +280,10 @@ async fn dashboard_overview_clients_keys_authorizations_and_audit_logs_e2e() {
     assert_eq!(st, StatusCode::OK);
     let clients: Vec<ClientSummary> = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(clients.len(), 2);
-    let alpha = clients.iter().find(|c| c.client_id == "client_alpha").unwrap();
+    let alpha = clients
+        .iter()
+        .find(|c| c.client_id == "client_alpha")
+        .unwrap();
     assert_eq!(alpha.active_key_version, 2);
     assert_eq!(alpha.status, ClientStatus::Active);
 

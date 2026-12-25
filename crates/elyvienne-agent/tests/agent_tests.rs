@@ -2,9 +2,11 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use elyvienne_agent::cache::AuthCache;
 use elyvienne_agent::core_client::CoreClient;
+use elyvienne_agent::metrics::AgentMetrics;
 use elyvienne_agent::proxy::{AgentState, build_agent_router};
 use elyvienne_common::domain::{Algorithm, ClientStatus};
 use elyvienne_core::db::CoreRepository;
+use elyvienne_core::metrics::CoreMetrics;
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
@@ -64,6 +66,7 @@ async fn start_live_core() -> LiveCore {
         replay_cache: ReplayCache::default(),
         auth_lease_secs: 30,
         require_mtls: false,
+        metrics: CoreMetrics::default(),
     });
 
     let app = build_router(state.clone());
@@ -134,6 +137,7 @@ fn build_agent_app(core: &LiveCore, storage_root: &Path, cache_ttl_secs: i64) ->
         storage_root: storage_root.to_path_buf(),
         core_client,
         auth_cache: AuthCache::new(64, cache_ttl_secs),
+        metrics: AgentMetrics::default(),
     });
     build_agent_router(state)
 }
@@ -201,7 +205,11 @@ async fn agent_decrypts_single_and_multichunk_assets_with_no_disk_writes() {
         "text/html; charset=utf-8"
     );
     assert_eq!(
-        headers.get(header::CACHE_CONTROL).unwrap().to_str().unwrap(),
+        headers
+            .get(header::CACHE_CONTROL)
+            .unwrap()
+            .to_str()
+            .unwrap(),
         "no-store"
     );
     assert_eq!(body, html);
@@ -285,8 +293,7 @@ async fn agent_supports_head_and_byte_range_requests() {
     assert_eq!(body, &data[start..=end]);
 
     // Suffix range
-    let (status, _, body) =
-        send_agent(&agent, Method::GET, "/video.bin", Some("bytes=-64")).await;
+    let (status, _, body) = send_agent(&agent, Method::GET, "/video.bin", Some("bytes=-64")).await;
     assert_eq!(status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(body, &data[data.len() - 64..]);
 

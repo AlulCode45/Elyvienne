@@ -15,6 +15,7 @@ use elyvienne_crypto::{
 use reqwest::{Certificate, Client, Identity};
 use std::path::Path;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 pub struct CoreMtlsConfig<'a> {
@@ -28,6 +29,7 @@ pub struct CoreClient {
     client_id: String,
     agent_signing_key: SigningKeyPair,
     core_verifying_pubkey: [u8; 32],
+    concurrency_limit: Semaphore,
 }
 
 impl CoreClient {
@@ -45,8 +47,7 @@ impl CoreClient {
             let ca_pem = std::fs::read(tls.ca_cert_path).with_context(|| {
                 format!("failed to read CA cert {}", tls.ca_cert_path.display())
             })?;
-            let ca_cert =
-                Certificate::from_pem(&ca_pem).context("failed to parse CA cert PEM")?;
+            let ca_cert = Certificate::from_pem(&ca_pem).context("failed to parse CA cert PEM")?;
 
             let id_pem = std::fs::read(tls.client_identity_pem_path).with_context(|| {
                 format!(
@@ -72,6 +73,7 @@ impl CoreClient {
             client_id,
             agent_signing_key,
             core_verifying_pubkey,
+            concurrency_limit: Semaphore::new(32),
         })
     }
 
@@ -95,7 +97,7 @@ impl CoreClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| AgentError::ServiceUnavailable(e.to_string()))?;
+            .map_err(|e| AgentError::ServiceUnavailable(format!("{e:?}")))?;
 
         if !resp.status().is_success() {
             let status = resp.status();
@@ -148,6 +150,12 @@ impl CoreClient {
             signature: B64.encode(sig),
         };
 
+        let _permit = self
+            .concurrency_limit
+            .acquire()
+            .await
+            .map_err(|e| AgentError::ServiceUnavailable(e.to_string()))?;
+
         let url = format!("{}/api/v1/decrypt/authorize", self.core_base_url);
         let resp = self
             .http
@@ -155,7 +163,7 @@ impl CoreClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| AgentError::ServiceUnavailable(e.to_string()))?;
+            .map_err(|e| AgentError::ServiceUnavailable(format!("{e:?}")))?;
 
         if !resp.status().is_success() {
             let status = resp.status();
@@ -202,7 +210,9 @@ impl CoreClient {
             })?;
 
         verify_signature(&self.core_verifying_pubkey, &resp_payload, &core_sig).map_err(|_| {
-            AgentError::ServiceUnavailable("core response signature verification failed".to_string())
+            AgentError::ServiceUnavailable(
+                "core response signature verification failed".to_string(),
+            )
         })?;
 
         let core_eph_pub: [u8; 32] = B64
@@ -232,7 +242,9 @@ impl CoreClient {
             .map_err(|e| AgentError::Internal(format!("failed to unwrap transport DEK: {e}")))?;
 
         let expires_at = DateTime::parse_from_rfc3339(&auth_resp.expires_at)
-            .map_err(|_| AgentError::ServiceUnavailable("invalid expires_at from core".to_string()))?
+            .map_err(|_| {
+                AgentError::ServiceUnavailable("invalid expires_at from core".to_string())
+            })?
             .with_timezone(&Utc);
 
         Ok((dek, auth_resp.authorization_id, expires_at))

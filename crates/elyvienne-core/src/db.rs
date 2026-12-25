@@ -6,8 +6,9 @@ use elyvienne_common::api::{
 use elyvienne_common::domain::{ClientStatus, KeyStatus, KeyVersion};
 use elyvienne_crypto::{ClientKek, MasterKey};
 use sqlx::SqlitePool;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use std::str::FromStr;
+use std::time::Duration;
 
 type ClientRow = (
     String,
@@ -96,13 +97,19 @@ pub struct CoreRepository {
 
 impl CoreRepository {
     pub async fn connect_and_migrate(database_url: &str) -> Result<Self, CoreError> {
-        let options = SqliteConnectOptions::from_str(database_url)
+        let is_in_memory = database_url == "sqlite::memory:";
+        let mut options = SqliteConnectOptions::from_str(database_url)
             .map_err(|e| CoreError::Internal(format!("invalid database url: {e}")))?
             .create_if_missing(true)
-            .foreign_keys(true);
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5));
+
+        if !is_in_memory {
+            options = options.journal_mode(SqliteJournalMode::Wal);
+        }
 
         let pool = SqlitePoolOptions::new()
-            .max_connections(10)
+            .max_connections(if is_in_memory { 1 } else { 10 })
             .connect_with(options)
             .await?;
 
@@ -509,7 +516,16 @@ impl CoreRepository {
         Ok(rows
             .into_iter()
             .map(
-                |(id, event_type, client_id, resource_id, actor, outcome, detail_json, created_at)| {
+                |(
+                    id,
+                    event_type,
+                    client_id,
+                    resource_id,
+                    actor,
+                    outcome,
+                    detail_json,
+                    created_at,
+                )| {
                     AuditLogRecord {
                         id,
                         event_type,
@@ -621,7 +637,10 @@ impl CoreRepository {
             .collect()
     }
 
-    pub async fn list_client_keys(&self, client_id: &str) -> Result<Vec<ClientKeySummary>, CoreError> {
+    pub async fn list_client_keys(
+        &self,
+        client_id: &str,
+    ) -> Result<Vec<ClientKeySummary>, CoreError> {
         let _ = self.get_client(client_id).await?;
         let rows: Vec<ClientKeySummaryRow> = sqlx::query_as(
             "SELECT key_version, status, created_at, rotated_at, revoked_at
@@ -716,7 +735,16 @@ impl CoreRepository {
         Ok(rows
             .into_iter()
             .map(
-                |(id, event_type, client_id, resource_id, actor, outcome, detail_json, created_at)| {
+                |(
+                    id,
+                    event_type,
+                    client_id,
+                    resource_id,
+                    actor,
+                    outcome,
+                    detail_json,
+                    created_at,
+                )| {
                     AuditLogItem {
                         id,
                         event_type,

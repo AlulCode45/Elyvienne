@@ -146,7 +146,9 @@ fn main() -> Result<()> {
                 println!("Encrypted {} -> {}", input.display(), output.display());
             } else if input.is_dir() {
                 if resource_id.is_some() || content_type.is_some() {
-                    bail!("--resource-id and --content-type cannot be set when --input is a directory");
+                    bail!(
+                        "--resource-id and --content-type cannot be set when --input is a directory"
+                    );
                 }
                 let count = encrypt_directory(
                     &input,
@@ -271,10 +273,7 @@ fn encrypt_directory(
                 .join("/");
             let resource_id = format!("/{rel_unix}");
 
-            let mut dst_name = rel
-                .file_name()
-                .context("missing filename")?
-                .to_os_string();
+            let mut dst_name = rel.file_name().context("missing filename")?.to_os_string();
             dst_name.push(".enc");
             let dst_path = match rel.parent() {
                 Some(p) if !p.as_os_str().is_empty() => out_root.join(p).join(dst_name),

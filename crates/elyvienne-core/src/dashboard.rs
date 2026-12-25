@@ -7,8 +7,7 @@ const INDEX_HTML: &str = include_str!("../dashboard/index.html");
 const STYLE_CSS: &str = include_str!("../dashboard/style.css");
 const APP_JS: &str = include_str!("../dashboard/app.js");
 
-const CSP: &str =
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'";
+const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'";
 
 pub fn dashboard_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
@@ -38,7 +37,10 @@ fn static_asset_response(body: &'static str, content_type: &'static str) -> Resp
     let mut resp = (StatusCode::OK, body).into_response();
     let headers = resp.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CSP),
+    );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),

@@ -11,6 +11,7 @@ use elyvienne_common::api::{
 };
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_core::db::CoreRepository;
+use elyvienne_core::metrics::CoreMetrics;
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
@@ -52,6 +53,7 @@ async fn setup_harness(require_mtls: bool) -> TestHarness {
         replay_cache: ReplayCache::default(),
         auth_lease_secs: 30,
         require_mtls,
+        metrics: CoreMetrics::default(),
     });
     let app = build_router(state.clone());
 
@@ -126,7 +128,11 @@ async fn register_client(
     serde_json::from_slice(&bytes).unwrap()
 }
 
-fn build_auth_request(client_id: &str, signer: &SigningKeyPair, ts_offset: i64) -> AuthenticateRequest {
+fn build_auth_request(
+    client_id: &str,
+    signer: &SigningKeyPair,
+    ts_offset: i64,
+) -> AuthenticateRequest {
     let request_id = Uuid::now_v7().to_string();
     let timestamp = Utc::now().timestamp() + ts_offset;
     let payload = canonical_authenticate_payload(client_id, &request_id, timestamp);
@@ -301,9 +307,12 @@ async fn status_suspension_and_permanent_revocation_enforced() {
         &h.app,
         "PATCH",
         "/api/v1/clients/client_s/status",
-        Some(serde_json::to_value(UpdateClientStatusRequest {
-            status: ClientStatus::Suspended,
-        }).unwrap()),
+        Some(
+            serde_json::to_value(UpdateClientStatusRequest {
+                status: ClientStatus::Suspended,
+            })
+            .unwrap(),
+        ),
         Some(ADMIN_TOKEN),
         None,
     )
@@ -332,9 +341,12 @@ async fn status_suspension_and_permanent_revocation_enforced() {
         &h.app,
         "PATCH",
         "/api/v1/clients/client_s/status",
-        Some(serde_json::to_value(UpdateClientStatusRequest {
-            status: ClientStatus::Active,
-        }).unwrap()),
+        Some(
+            serde_json::to_value(UpdateClientStatusRequest {
+                status: ClientStatus::Active,
+            })
+            .unwrap(),
+        ),
         Some(ADMIN_TOKEN),
         None,
     )
@@ -358,9 +370,12 @@ async fn status_suspension_and_permanent_revocation_enforced() {
         &h.app,
         "POST",
         "/api/v1/clients/client_s/revoke",
-        Some(serde_json::to_value(RevokeClientRequest {
-            reason: "compromised".to_string(),
-        }).unwrap()),
+        Some(
+            serde_json::to_value(RevokeClientRequest {
+                reason: "compromised".to_string(),
+            })
+            .unwrap(),
+        ),
         Some(ADMIN_TOKEN),
         None,
     )
@@ -374,9 +389,12 @@ async fn status_suspension_and_permanent_revocation_enforced() {
         &h.app,
         "PATCH",
         "/api/v1/clients/client_s/status",
-        Some(serde_json::to_value(UpdateClientStatusRequest {
-            status: ClientStatus::Active,
-        }).unwrap()),
+        Some(
+            serde_json::to_value(UpdateClientStatusRequest {
+                status: ClientStatus::Active,
+            })
+            .unwrap(),
+        ),
         Some(ADMIN_TOKEN),
         None,
     )

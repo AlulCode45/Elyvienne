@@ -10,10 +10,7 @@ pub enum AgentError {
     BadRequest(&'static str),
 
     #[error("authorization denied: {code}: {message}")]
-    Forbidden {
-        code: String,
-        message: String,
-    },
+    Forbidden { code: String, message: String },
 
     #[error("resource not found")]
     NotFound,
@@ -39,9 +36,11 @@ impl IntoResponse for AgentError {
                 Json(ApiErrorEnvelope::new("BAD_REQUEST", msg)),
             )
                 .into_response(),
-            Self::Forbidden { code, message } => {
-                (StatusCode::FORBIDDEN, Json(ApiErrorEnvelope::new(code, message))).into_response()
-            }
+            Self::Forbidden { code, message } => (
+                StatusCode::FORBIDDEN,
+                Json(ApiErrorEnvelope::new(code, message)),
+            )
+                .into_response(),
             Self::NotFound => (
                 StatusCode::NOT_FOUND,
                 Json(ApiErrorEnvelope::new(

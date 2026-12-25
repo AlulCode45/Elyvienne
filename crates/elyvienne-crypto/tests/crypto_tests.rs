@@ -1,7 +1,7 @@
 use elyvienne_common::domain::Algorithm;
 use elyvienne_crypto::{
-    ClientKek, DEFAULT_CHUNK_SIZE, EncHeader, EncryptParams, InMemoryDecryptor, MasterKey,
-    MIN_CHUNK_SIZE, SigningKeyPair, TAG_LEN, TransportEphemeralKeyPair, derive_chunk_nonce,
+    ClientKek, DEFAULT_CHUNK_SIZE, EncHeader, EncryptParams, InMemoryDecryptor, MIN_CHUNK_SIZE,
+    MasterKey, SigningKeyPair, TAG_LEN, TransportEphemeralKeyPair, derive_chunk_nonce,
     encrypt_bytes, verify_signature, wrap_dek_for_transport,
 };
 use std::collections::HashSet;
@@ -18,7 +18,10 @@ fn sample_params(algorithm: Algorithm, chunk_size: u32) -> EncryptParams {
     }
 }
 
-fn decrypt_full(kek: &ClientKek, encrypted: &[u8]) -> Result<Vec<u8>, elyvienne_crypto::CryptoError> {
+fn decrypt_full(
+    kek: &ClientKek,
+    encrypted: &[u8],
+) -> Result<Vec<u8>, elyvienne_crypto::CryptoError> {
     let mut cursor = Cursor::new(encrypted);
     let (header, raw_header) = EncHeader::decode(&mut cursor)?;
     let dek = kek.unwrap_dek(&header.wrapped_dek)?;
@@ -54,7 +57,10 @@ fn roundtrip_various_sizes_and_algorithms() {
             );
 
             let decrypted = decrypt_full(&kek, &encrypted).unwrap();
-            assert_eq!(decrypted, plaintext, "mismatch for algo={algo}, size={size}");
+            assert_eq!(
+                decrypted, plaintext,
+                "mismatch for algo={algo}, size={size}"
+            );
 
             // Also test streaming decryptor
             let mut cursor = Cursor::new(&encrypted);
@@ -154,9 +160,7 @@ fn tamper_chunk_swap_and_deletion_fails() {
 fn range_decryption_works_and_rejects_invalid_ranges() {
     let kek = ClientKek::generate();
     let chunk_sz = MIN_CHUNK_SIZE as usize;
-    let plaintext: Vec<u8> = (0..(chunk_sz * 2 + 500))
-        .map(|i| (i % 256) as u8)
-        .collect();
+    let plaintext: Vec<u8> = (0..(chunk_sz * 2 + 500)).map(|i| (i % 256) as u8).collect();
     let params = sample_params(Algorithm::Aes256Gcm, MIN_CHUNK_SIZE);
     let (header, encrypted) = encrypt_bytes(&plaintext, &kek, &params).unwrap();
     let raw_header = header.encode().unwrap();
@@ -167,13 +171,17 @@ fn range_decryption_works_and_rejects_invalid_ranges() {
     let mut cursor = Cursor::new(&encrypted);
 
     // Within single chunk
-    let r1 = decryptor.decrypt_range(&mut cursor, header_len, 100, 500).unwrap();
+    let r1 = decryptor
+        .decrypt_range(&mut cursor, header_len, 100, 500)
+        .unwrap();
     assert_eq!(r1.as_slice(), &plaintext[100..=500]);
 
     // Across chunk boundary
     let start = (chunk_sz - 128) as u64;
     let end = (chunk_sz + 256) as u64;
-    let r2 = decryptor.decrypt_range(&mut cursor, header_len, start, end).unwrap();
+    let r2 = decryptor
+        .decrypt_range(&mut cursor, header_len, start, end)
+        .unwrap();
     assert_eq!(r2.as_slice(), &plaintext[start as usize..=end as usize]);
 
     // Last byte
@@ -181,10 +189,17 @@ fn range_decryption_works_and_rejects_invalid_ranges() {
     let r3 = decryptor
         .decrypt_range(&mut cursor, header_len, last_idx, last_idx)
         .unwrap();
-    assert_eq!(r3.as_slice(), &plaintext[last_idx as usize..=last_idx as usize]);
+    assert_eq!(
+        r3.as_slice(),
+        &plaintext[last_idx as usize..=last_idx as usize]
+    );
 
     // Out of bounds / inverted ranges
-    assert!(decryptor.decrypt_range(&mut cursor, header_len, 10, 5).is_err());
+    assert!(
+        decryptor
+            .decrypt_range(&mut cursor, header_len, 10, 5)
+            .is_err()
+    );
     assert!(
         decryptor
             .decrypt_range(&mut cursor, header_len, 0, plaintext.len() as u64)
@@ -208,14 +223,8 @@ fn key_hierarchy_transport_wrap_and_ed25519_signing() {
     // Ephemeral X25519 transport wrap/unwrap
     let agent_eph = TransportEphemeralKeyPair::generate();
     let agent_pub = agent_eph.public_key_bytes();
-    let (core_pub, transport_wrapped) = wrap_dek_for_transport(
-        &dek,
-        &agent_pub,
-        "client_123",
-        "/index.html",
-        "req_001",
-    )
-    .unwrap();
+    let (core_pub, transport_wrapped) =
+        wrap_dek_for_transport(&dek, &agent_pub, "client_123", "/index.html", "req_001").unwrap();
 
     let recovered = agent_eph
         .unwrap_dek(

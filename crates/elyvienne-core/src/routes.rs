@@ -4,7 +4,8 @@ use crate::error::CoreError;
 use crate::state::CoreState;
 use crate::tls::PeerCertFingerprint;
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use base64::Engine as _;
@@ -17,14 +18,15 @@ use elyvienne_common::api::{
     DecryptAuthorizeResponse, KeyRotateRequest, KeyRotateResponse, RevokeClientRequest,
     RevokeClientResponse, UpdateClientStatusRequest,
 };
-use serde::Deserialize;
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_crypto::{
     WRAPPED_DEK_LEN, canonical_authenticate_payload, canonical_authorize_request_payload,
     canonical_authorize_response_payload, verify_signature, wrap_dek_for_transport,
 };
+use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
@@ -48,10 +50,8 @@ pub fn build_router(state: Arc<CoreState>) -> Router {
         .route("/api/v1/agent/authenticate", post(agent_authenticate))
         .route("/api/v1/decrypt/authorize", post(decrypt_authorize))
         .route("/api/v1/admin/overview", get(admin_overview))
-        .route(
-            "/api/v1/clients",
-            get(list_clients).post(create_client),
-        )
+        .route("/api/v1/admin/metrics", get(admin_metrics))
+        .route("/api/v1/clients", get(list_clients).post(create_client))
         .route("/api/v1/clients/{client_id}/keys", get(list_client_keys))
         .route("/api/v1/authorizations", get(list_authorizations))
         .route("/api/v1/audit-logs", get(list_audit_logs))
@@ -77,15 +77,26 @@ async fn agent_authenticate(
     peer_fp: Option<Extension<PeerCertFingerprint>>,
     Json(req): Json<AuthenticateRequest>,
 ) -> Result<Json<AuthenticateResponse>, CoreError> {
-    state
+    if let Err(err) = state
         .replay_cache
-        .validate_and_record(&req.request_id, req.timestamp)?;
+        .validate_and_record(&req.request_id, req.timestamp)
+    {
+        state
+            .metrics
+            .replay_rejected_total
+            .fetch_add(1, Ordering::Relaxed);
+        return Err(err);
+    }
 
     let client = state.repo.get_client(&req.client_id).await?;
     verify_mtls_identity(&state, peer_fp, &client)?;
 
     let payload = canonical_authenticate_payload(&req.client_id, &req.request_id, req.timestamp);
     if let Err(err) = verify_client_signature(&client, &payload, &req.signature) {
+        state
+            .metrics
+            .auth_deny_total
+            .fetch_add(1, Ordering::Relaxed);
         let _ = state
             .repo
             .record_audit_log(
@@ -102,10 +113,7 @@ async fn agent_authenticate(
 
     ensure_client_active(&client, &state, None, &req.request_id, "AUTH_FAIL").await?;
 
-    let active_key_version = state
-        .repo
-        .get_active_key_version(&client.client_id)
-        .await?;
+    let active_key_version = state.repo.get_active_key_version(&client.client_id).await?;
 
     state
         .repo
@@ -146,9 +154,16 @@ async fn decrypt_authorize(
         ));
     }
 
-    state
+    if let Err(err) = state
         .replay_cache
-        .validate_and_record(&req.request_id, req.timestamp)?;
+        .validate_and_record(&req.request_id, req.timestamp)
+    {
+        state
+            .metrics
+            .replay_rejected_total
+            .fetch_add(1, Ordering::Relaxed);
+        return Err(err);
+    }
 
     let client = state.repo.get_client(&req.client_id).await?;
     verify_mtls_identity(&state, peer_fp, &client)?;
@@ -163,6 +178,10 @@ async fn decrypt_authorize(
         req.timestamp,
     );
     if let Err(err) = verify_client_signature(&client, &req_payload, &req.signature) {
+        state
+            .metrics
+            .auth_deny_total
+            .fetch_add(1, Ordering::Relaxed);
         let _ = state
             .repo
             .record_audit_log(
@@ -192,6 +211,10 @@ async fn decrypt_authorize(
         .await?;
 
     if key_record.status == KeyStatus::Revoked {
+        state
+            .metrics
+            .auth_deny_total
+            .fetch_add(1, Ordering::Relaxed);
         let now = now_rfc3339();
         let auth_id = format!("auth_{}", Uuid::now_v7());
         let _ = state
@@ -317,6 +340,11 @@ async fn decrypt_authorize(
             }),
         )
         .await?;
+
+    state
+        .metrics
+        .auth_allow_total
+        .fetch_add(1, Ordering::Relaxed);
 
     Ok(Json(DecryptAuthorizeResponse {
         authorized: true,
@@ -481,6 +509,11 @@ async fn rotate_client_key(
         )
         .await?;
 
+    state
+        .metrics
+        .key_rotations_total
+        .fetch_add(1, Ordering::Relaxed);
+
     Ok(Json(KeyRotateResponse {
         client_id,
         previous_key_version: prev_ver,
@@ -510,6 +543,11 @@ async fn revoke_client(
         )
         .await?;
 
+    state
+        .metrics
+        .client_revocations_total
+        .fetch_add(1, Ordering::Relaxed);
+
     Ok(Json(RevokeClientResponse {
         client_id: updated.client_id,
         status: updated.status,
@@ -523,6 +561,20 @@ async fn admin_overview(
     verify_admin_token(&state, &headers)?;
     let overview = state.repo.get_dashboard_overview().await?;
     Ok(Json(overview))
+}
+
+async fn admin_metrics(
+    State(state): State<Arc<CoreState>>,
+    headers: HeaderMap,
+) -> Result<Response, CoreError> {
+    verify_admin_token(&state, &headers)?;
+    let body = state.metrics.render_prometheus();
+    let mut resp = (StatusCode::OK, body).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
+    );
+    Ok(resp)
 }
 
 async fn list_clients(
@@ -565,10 +617,7 @@ async fn list_audit_logs(
     let cid = query.client_id.as_deref().filter(|s| !s.trim().is_empty());
     let evt = query.event_type.as_deref().filter(|s| !s.trim().is_empty());
     let limit = query.limit.unwrap_or(100);
-    let items = state
-        .repo
-        .list_audit_logs_filtered(cid, evt, limit)
-        .await?;
+    let items = state.repo.list_audit_logs_filtered(cid, evt, limit).await?;
     Ok(Json(items))
 }
 
@@ -635,9 +684,8 @@ fn verify_client_signature(
             CoreError::unauthorized("AUTHENTICATION_FAILED", "malformed Ed25519 signature")
         })?;
 
-    verify_signature(&pub_bytes, message, &sig_bytes).map_err(|_| {
-        CoreError::unauthorized("AUTHENTICATION_FAILED", "invalid Ed25519 signature")
-    })
+    verify_signature(&pub_bytes, message, &sig_bytes)
+        .map_err(|_| CoreError::unauthorized("AUTHENTICATION_FAILED", "invalid Ed25519 signature"))
 }
 
 async fn ensure_client_active(
@@ -661,6 +709,10 @@ async fn ensure_client_active(
     };
 
     if let Some(code) = deny_code {
+        state
+            .metrics
+            .auth_deny_total
+            .fetch_add(1, Ordering::Relaxed);
         let _ = state
             .repo
             .record_audit_log(

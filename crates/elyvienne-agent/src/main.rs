@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use elyvienne_agent::cache::AuthCache;
 use elyvienne_agent::core_client::{CoreClient, CoreMtlsConfig};
+use elyvienne_agent::metrics::AgentMetrics;
 use elyvienne_agent::proxy::{AgentState, build_agent_router};
 use elyvienne_crypto::SigningKeyPair;
 use std::env;
@@ -82,6 +83,7 @@ async fn main() -> Result<()> {
         storage_root,
         core_client,
         auth_cache: AuthCache::new(cache_capacity, cache_ttl_secs),
+        metrics: AgentMetrics::default(),
     });
 
     let app = build_agent_router(state);
@@ -90,7 +92,14 @@ async fn main() -> Result<()> {
         .with_context(|| format!("failed to bind {bind_addr}"))?;
 
     tracing::info!(bind = %bind_addr, "starting Elyvienne Agent gateway");
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
 
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("shutdown signal received, draining Elyvienne Agent");
 }

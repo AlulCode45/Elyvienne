@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
 use elyvienne_core::db::CoreRepository;
+use elyvienne_core::metrics::CoreMetrics;
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
@@ -22,8 +23,8 @@ async fn main() -> Result<()> {
         .init();
 
     let bind_addr = env::var("ELYVIENNE_CORE_BIND").unwrap_or_else(|_| "0.0.0.0:8443".to_string());
-    let database_url =
-        env::var("ELYVIENNE_DATABASE_URL").unwrap_or_else(|_| "sqlite://elyvienne_core.db".to_string());
+    let database_url = env::var("ELYVIENNE_DATABASE_URL")
+        .unwrap_or_else(|_| "sqlite://elyvienne_core.db".to_string());
 
     let master_key_hex = env::var("ELYVIENNE_MASTER_KEY_HEX")
         .context("ELYVIENNE_MASTER_KEY_HEX environment variable is required")?;
@@ -58,6 +59,7 @@ async fn main() -> Result<()> {
         replay_cache: ReplayCache::default(),
         auth_lease_secs,
         require_mtls: !allow_insecure_http,
+        metrics: CoreMetrics::default(),
     });
 
     let app = build_router(state);
@@ -70,7 +72,9 @@ async fn main() -> Result<()> {
             bind = %bind_addr,
             "starting Elyvienne Core in INSECURE HTTP dev mode (mTLS disabled)"
         );
-        axum::serve(listener, app).await?;
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
     } else {
         let ca_cert = PathBuf::from(
             env::var("ELYVIENNE_TLS_CA_CERT")
@@ -95,4 +99,9 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("shutdown signal received, draining Elyvienne Core");
 }

@@ -99,7 +99,10 @@ mod tests {
         let key_status = KeyStatus::DecryptOnly;
         let json = serde_json::to_string(&key_status).unwrap();
         assert_eq!(json, "\"DECRYPT_ONLY\"");
-        assert_eq!(serde_json::from_str::<KeyStatus>(&json).unwrap(), key_status);
+        assert_eq!(
+            serde_json::from_str::<KeyStatus>(&json).unwrap(),
+            key_status
+        );
 
         let algo = Algorithm::Aes256Gcm;
         let json = serde_json::to_string(&algo).unwrap();

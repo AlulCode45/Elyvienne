@@ -11,6 +11,8 @@
 
 - **Product Requirements:** [PRD.md](./PRD.md)
 - **Technical Architecture & Specification:** [TECH_SPEC.md](./TECH_SPEC.md)
+- **Production Deployment Guide:** [deploy/DEPLOYMENT.md](./deploy/DEPLOYMENT.md)
+- **Security Policy:** [SECURITY.md](./SECURITY.md)
 
 ---
 
@@ -172,6 +174,7 @@ Every `.enc` file consists of a big-endian binary header followed by $N = \max(1
 | `POST /api/v1/agent/authenticate` | mTLS + Ed25519 | Verify Agent identity & client status |
 | `POST /api/v1/decrypt/authorize` | mTLS + Ed25519 | Authorize resource & return ephemerally wrapped DEK |
 | `GET /api/v1/admin/overview` | Admin Bearer | Dashboard KPI metrics & counts |
+| `GET /api/v1/admin/metrics` | Admin Bearer | Prometheus metrics (`elyvienne_core_*`) |
 | `GET /api/v1/clients` | Admin Bearer | List all registered clients |
 | `POST /api/v1/clients` | Admin Bearer | Register client & provision KEK v1 |
 | `GET /api/v1/clients/{client_id}/keys` | Admin Bearer | List client key versions (metadata only) |
@@ -224,8 +227,11 @@ cargo run -p elyvienne-cli -- verify --input /var/www/elyvienne-enc/index.html.e
 
 ### Production Deployment Templates
 
+- **Deployment Guide:** [deploy/DEPLOYMENT.md](./deploy/DEPLOYMENT.md)
+- **Docker & Compose:** [deploy/Dockerfile](./deploy/Dockerfile), [deploy/docker-compose.yml](./deploy/docker-compose.yml)
 - **Nginx Reverse Proxy:** [deploy/nginx/elyvienne.conf](./deploy/nginx/elyvienne.conf)
 - **Systemd Units:** [deploy/systemd/elyvienne-core.service](./deploy/systemd/elyvienne-core.service), [deploy/systemd/elyvienne-agent.service](./deploy/systemd/elyvienne-agent.service)
+- **Agent Prometheus Metrics:** `GET /metrics` on the Agent listener
 
 ---
 
@@ -249,7 +255,7 @@ cargo run -p elyvienne-cli -- verify --input /var/www/elyvienne-enc/index.html.e
 - [x] **Phase 3:** Elyvienne Agent (in-memory streaming, `Range`/`HEAD`, LRU cache, fail-closed)
 - [x] **Phase 4:** Nginx Integration & TLS 1.3 mTLS End-to-End Verification
 - [x] **Phase 5:** Web Administrative Dashboard (`/dashboard` + Admin Read APIs)
-- [ ] **Phase 6:** Production Readiness (load testing, PostgreSQL clustering, external audit)
+- [x] **Phase 6:** Production Readiness (Prometheus metrics, graceful shutdown, load & failure-recovery tests, Docker, CI, deployment & security docs)
 
 ---
 
