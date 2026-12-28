@@ -18,3 +18,4 @@ serde_json.workspace = true
 mime_guess.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
+zip.workspace = true

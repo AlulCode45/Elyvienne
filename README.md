@@ -207,12 +207,19 @@ cargo run -p elyvienne-cli -- keygen --kind master
 cargo run -p elyvienne-cli -- keygen --kind kek
 cargo run -p elyvienne-cli -- keygen --kind ed25519
 
-# 2. Encrypt a website directory into .enc files
+# 2. Encrypt a website directory into .enc files (or add --zip to bundle into a .zip archive)
 cargo run -p elyvienne-cli -- encrypt \
   --input ./dist \
   --output /var/www/elyvienne-enc \
   --client-id client_123 \
   --kek-hex "<CLIENT_KEK_HEX>"
+
+cargo run -p elyvienne-cli -- encrypt \
+  --input ./dist \
+  --output ./site-encrypted.zip \
+  --client-id client_123 \
+  --kek-hex "<CLIENT_KEK_HEX>" \
+  --zip
 
 # 3. Inspect metadata without decrypting
 cargo run -p elyvienne-cli -- inspect --input /var/www/elyvienne-enc/index.html.enc

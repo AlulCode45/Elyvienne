@@ -8,8 +8,10 @@ use elyvienne_crypto::{
 };
 use serde_json::json;
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter};
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
 
 #[derive(Parser)]
 #[command(
@@ -75,6 +77,9 @@ enum Commands {
         algorithm: CliAlgorithm,
         #[arg(long, default_value_t = DEFAULT_CHUNK_SIZE)]
         chunk_size: u32,
+        /// Bundle encrypted .enc files directly into a .zip archive at --output
+        #[arg(long, default_value_t = false)]
+        zip: bool,
     },
     /// Re-encrypt .enc file(s) in memory from an old KEK to a new KEK/key_version
     Reencrypt {
@@ -92,6 +97,9 @@ enum Commands {
         algorithm: Option<CliAlgorithm>,
         #[arg(long)]
         chunk_size: Option<u32>,
+        /// Bundle re-encrypted .enc files directly into a .zip archive at --output
+        #[arg(long, default_value_t = false)]
+        zip: bool,
     },
     /// Inspect an .enc file header without decrypting
     Inspect {
@@ -141,6 +149,7 @@ fn main() -> Result<()> {
             content_type,
             algorithm,
             chunk_size,
+            zip,
         } => {
             let (resolved_kek_hex, resolved_version) = match kek_hex {
                 Some(h) => (h, key_version.unwrap_or(1)),
@@ -159,7 +168,62 @@ fn main() -> Result<()> {
             let kek = ClientKek::from_hex(&resolved_kek_hex).context("invalid KEK hex")?;
             let algo: Algorithm = algorithm.into();
 
-            if input.is_file() {
+            if zip {
+                let mut zip_writer = create_zip_writer(&output)?;
+                let options =
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+                let count = if input.is_file() {
+                    let name = input
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("resource");
+                    let res_id = resource_id.unwrap_or_else(|| format!("/{name}"));
+                    let ct = content_type.unwrap_or_else(|| detect_mime(&input));
+                    let entry_name = format!("{name}.enc");
+                    zip_writer.start_file(&entry_name, options)?;
+                    let meta = fs::metadata(&input)?;
+                    let mut reader = BufReader::new(File::open(&input)?);
+                    encrypt_reader(
+                        &mut reader,
+                        meta.len(),
+                        &mut zip_writer,
+                        &kek,
+                        &EncryptParams {
+                            client_id,
+                            resource_id: res_id,
+                            content_type: ct,
+                            key_version: resolved_version,
+                            algorithm: algo,
+                            chunk_size,
+                        },
+                    )?;
+                    1
+                } else if input.is_dir() {
+                    if resource_id.is_some() || content_type.is_some() {
+                        bail!(
+                            "--resource-id and --content-type cannot be set when --input is a directory"
+                        );
+                    }
+                    encrypt_directory_to_zip(
+                        &input,
+                        &input,
+                        &mut zip_writer,
+                        options,
+                        &kek,
+                        &client_id,
+                        resolved_version,
+                        algo,
+                        chunk_size,
+                    )?
+                } else {
+                    bail!("input path does not exist: {}", input.display());
+                };
+                zip_writer.finish()?;
+                println!(
+                    "Encrypted {count} file(s) into ZIP archive {}",
+                    output.display()
+                );
+            } else if input.is_file() {
                 let res_id = resource_id.unwrap_or_else(|| {
                     let name = input
                         .file_name()
@@ -215,12 +279,53 @@ fn main() -> Result<()> {
             new_key_version,
             algorithm,
             chunk_size,
+            zip,
         } => {
             let old_kek = ClientKek::from_hex(&old_kek_hex).context("invalid --old-kek-hex")?;
             let new_kek = ClientKek::from_hex(&new_kek_hex).context("invalid --new-kek-hex")?;
             let algo_override: Option<Algorithm> = algorithm.map(Into::into);
 
-            if input.is_file() {
+            if zip {
+                let mut zip_writer = create_zip_writer(&output)?;
+                let options =
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+                let count = if input.is_file() {
+                    let name = input
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .context("missing filename")?;
+                    let enc_bytes = reencrypt_file_to_bytes(
+                        &input,
+                        &old_kek,
+                        &new_kek,
+                        new_key_version,
+                        algo_override,
+                        chunk_size,
+                    )?;
+                    zip_writer.start_file(name, options)?;
+                    zip_writer.write_all(&enc_bytes)?;
+                    1
+                } else if input.is_dir() {
+                    reencrypt_directory_to_zip(
+                        &input,
+                        &input,
+                        &mut zip_writer,
+                        options,
+                        &old_kek,
+                        &new_kek,
+                        new_key_version,
+                        algo_override,
+                        chunk_size,
+                    )?
+                } else {
+                    bail!("input path does not exist: {}", input.display());
+                };
+                zip_writer.finish()?;
+                println!(
+                    "Re-encrypted {count} file(s) into ZIP archive {} (key_version={new_key_version})",
+                    output.display()
+                );
+            } else if input.is_file() {
                 reencrypt_single_file(
                     &input,
                     &output,
@@ -416,6 +521,159 @@ fn encrypt_directory(
                 chunk_size,
             };
             encrypt_single_file(&path, &dst_path, kek, params)?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn create_zip_writer(dst: &Path) -> Result<ZipWriter<BufWriter<File>>> {
+    if let Some(parent) = dst.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(ZipWriter::new(BufWriter::new(File::create(dst)?)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encrypt_directory_to_zip(
+    root: &Path,
+    current: &Path,
+    zip_writer: &mut ZipWriter<BufWriter<File>>,
+    options: SimpleFileOptions,
+    kek: &ClientKek,
+    client_id: &str,
+    key_version: KeyVersion,
+    algorithm: Algorithm,
+    chunk_size: u32,
+) -> Result<usize> {
+    let mut count = 0;
+    for entry in fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            count += encrypt_directory_to_zip(
+                root,
+                &path,
+                zip_writer,
+                options,
+                kek,
+                client_id,
+                key_version,
+                algorithm,
+                chunk_size,
+            )?;
+        } else if path.is_file() {
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n == ".DS_Store")
+            {
+                continue;
+            }
+            let rel = path.strip_prefix(root)?;
+            let rel_unix = rel
+                .iter()
+                .map(|s| s.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            let resource_id = format!("/{rel_unix}");
+            let entry_name = format!("{rel_unix}.enc");
+
+            zip_writer.start_file(&entry_name, options)?;
+            let meta = fs::metadata(&path)?;
+            let mut reader = BufReader::new(File::open(&path)?);
+            encrypt_reader(
+                &mut reader,
+                meta.len(),
+                zip_writer,
+                kek,
+                &EncryptParams {
+                    client_id: client_id.to_string(),
+                    resource_id,
+                    content_type: detect_mime(&path),
+                    key_version,
+                    algorithm,
+                    chunk_size,
+                },
+            )?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn reencrypt_file_to_bytes(
+    src: &Path,
+    old_kek: &ClientKek,
+    new_kek: &ClientKek,
+    new_key_version: KeyVersion,
+    algo_override: Option<Algorithm>,
+    chunk_size_override: Option<u32>,
+) -> Result<Vec<u8>> {
+    let mut reader = BufReader::new(File::open(src)?);
+    let (header, raw) = EncHeader::decode(&mut reader)?;
+    let dek = old_kek.unwrap_dek(&header.wrapped_dek)?;
+    let params = EncryptParams {
+        client_id: header.client_id.clone(),
+        resource_id: header.resource_id.clone(),
+        content_type: header.content_type.clone(),
+        key_version: new_key_version,
+        algorithm: algo_override.unwrap_or(header.algorithm),
+        chunk_size: chunk_size_override.unwrap_or(header.chunk_size),
+    };
+    let decryptor = InMemoryDecryptor::new(header, &raw, dek);
+    let plaintext = decryptor.decrypt_all_from_reader(&mut reader)?;
+    let (_new_hdr, enc_bytes) = encrypt_bytes(&plaintext, new_kek, &params)?;
+    Ok(enc_bytes)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reencrypt_directory_to_zip(
+    root: &Path,
+    current: &Path,
+    zip_writer: &mut ZipWriter<BufWriter<File>>,
+    options: SimpleFileOptions,
+    old_kek: &ClientKek,
+    new_kek: &ClientKek,
+    new_key_version: KeyVersion,
+    algo_override: Option<Algorithm>,
+    chunk_size_override: Option<u32>,
+) -> Result<usize> {
+    let mut count = 0;
+    for entry in fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            count += reencrypt_directory_to_zip(
+                root,
+                &path,
+                zip_writer,
+                options,
+                old_kek,
+                new_kek,
+                new_key_version,
+                algo_override,
+                chunk_size_override,
+            )?;
+        } else if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("enc") {
+            let rel = path.strip_prefix(root)?;
+            let rel_unix = rel
+                .iter()
+                .map(|s| s.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            let enc_bytes = reencrypt_file_to_bytes(
+                &path,
+                old_kek,
+                new_kek,
+                new_key_version,
+                algo_override,
+                chunk_size_override,
+            )?;
+            zip_writer.start_file(&rel_unix, options)?;
+            zip_writer.write_all(&enc_bytes)?;
             count += 1;
         }
     }
