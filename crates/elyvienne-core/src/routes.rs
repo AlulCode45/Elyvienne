@@ -81,6 +81,7 @@ async fn agent_authenticate(
     peer_fp: Option<Extension<PeerCertFingerprint>>,
     Json(req): Json<AuthenticateRequest>,
 ) -> Result<Json<AuthenticateResponse>, CoreError> {
+    state.rate_limiter.check(&req.client_id)?;
     if let Err(err) = state
         .replay_cache
         .validate_and_record(&req.request_id, req.timestamp)
@@ -158,6 +159,7 @@ async fn decrypt_authorize(
         ));
     }
 
+    state.rate_limiter.check(&req.client_id)?;
     if let Err(err) = state
         .replay_cache
         .validate_and_record(&req.request_id, req.timestamp)

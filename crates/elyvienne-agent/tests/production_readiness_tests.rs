@@ -5,6 +5,7 @@ use elyvienne_agent::proxy::{AgentState, build_agent_router};
 use elyvienne_common::domain::Algorithm;
 use elyvienne_core::db::CoreRepository;
 use elyvienne_core::metrics::CoreMetrics;
+use elyvienne_core::ratelimit::RateLimiter;
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
@@ -44,6 +45,7 @@ async fn start_core_with_db(
         core_signing_key,
         admin_token: Zeroizing::new(ADMIN_TOKEN.to_string()),
         replay_cache: ReplayCache::default(),
+        rate_limiter: RateLimiter::default(),
         auth_lease_secs: 30,
         require_mtls: false,
         metrics: CoreMetrics::default(),

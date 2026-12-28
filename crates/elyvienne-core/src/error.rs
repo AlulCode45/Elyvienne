@@ -21,6 +21,9 @@ pub enum CoreError {
     #[error("conflict: {code}: {message}")]
     Conflict { code: &'static str, message: String },
 
+    #[error("too many requests: {code}: {message}")]
+    TooManyRequests { code: &'static str, message: String },
+
     #[error("internal server error")]
     Internal(String),
 }
@@ -60,6 +63,13 @@ impl CoreError {
             message: message.into(),
         }
     }
+
+    pub fn too_many_requests(code: &'static str, message: impl Into<String>) -> Self {
+        Self::TooManyRequests {
+            code,
+            message: message.into(),
+        }
+    }
 }
 
 impl IntoResponse for CoreError {
@@ -70,6 +80,9 @@ impl IntoResponse for CoreError {
             Self::Forbidden { code, message } => (StatusCode::FORBIDDEN, code, message),
             Self::NotFound { code, message } => (StatusCode::NOT_FOUND, code, message),
             Self::Conflict { code, message } => (StatusCode::CONFLICT, code, message),
+            Self::TooManyRequests { code, message } => {
+                (StatusCode::TOO_MANY_REQUESTS, code, message)
+            }
             Self::Internal(err) => {
                 tracing::error!(error = %err, "internal core error");
                 (

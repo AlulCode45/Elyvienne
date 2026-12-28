@@ -7,6 +7,7 @@ use elyvienne_agent::proxy::{AgentState, build_agent_router};
 use elyvienne_common::domain::{Algorithm, ClientStatus};
 use elyvienne_core::db::CoreRepository;
 use elyvienne_core::metrics::CoreMetrics;
+use elyvienne_core::ratelimit::RateLimiter;
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
@@ -64,6 +65,7 @@ async fn start_live_core() -> LiveCore {
         core_signing_key,
         admin_token: Zeroizing::new("admin-tok".to_string()),
         replay_cache: ReplayCache::default(),
+        rate_limiter: RateLimiter::default(),
         auth_lease_secs: 30,
         require_mtls: false,
         metrics: CoreMetrics::default(),
@@ -426,4 +428,28 @@ async fn agent_rejects_corrupted_enc_and_path_traversal() {
     // Path traversal attempt
     let (status, _, _) = send_agent(&agent, Method::GET, "/../etc/passwd", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn agent_rejects_swapped_enc_file() {
+    let core = start_live_core().await;
+    let tmp = TempDir::new().unwrap();
+
+    // Encrypt /admin.html, then place it at /public.html.enc on disk
+    write_encrypted_asset(
+        &core,
+        tmp.path(),
+        "public.html.enc",
+        "/admin.html",
+        "text/html",
+        b"admin-only-secret",
+    )
+    .await;
+
+    let agent = build_agent_app(&core, tmp.path(), 15);
+    let (status, _, body) = send_agent(&agent, Method::GET, "/public.html", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let body_str = String::from_utf8_lossy(&body);
+    assert!(body_str.contains("RESOURCE_ID_MISMATCH"));
+    assert!(!body_str.contains("admin-only-secret"));
 }

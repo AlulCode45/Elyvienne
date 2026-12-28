@@ -1,10 +1,11 @@
 use anyhow::{Context, Result, bail};
 use elyvienne_core::db::CoreRepository;
 use elyvienne_core::metrics::CoreMetrics;
+use elyvienne_core::ratelimit::{DEFAULT_RATE_LIMIT_PER_MIN, RateLimiter};
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
-use elyvienne_core::tls::{build_mtls_server_config, serve_mtls};
+use elyvienne_core::tls::{build_mtls_server_config, serve_mtls_with_shutdown};
 use elyvienne_crypto::{MasterKey, SigningKeyPair};
 use std::env;
 use std::path::PathBuf;
@@ -50,6 +51,11 @@ async fn main() -> Result<()> {
         .map(|v| v == "true" || v == "1")
         .unwrap_or(false);
 
+    let rate_limit_per_min: u64 = env::var("ELYVIENNE_RATE_LIMIT_PER_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DEFAULT_RATE_LIMIT_PER_MIN);
+
     let repo = CoreRepository::connect_and_migrate(&database_url).await?;
     let state = Arc::new(CoreState {
         repo,
@@ -57,6 +63,7 @@ async fn main() -> Result<()> {
         core_signing_key,
         admin_token,
         replay_cache: ReplayCache::default(),
+        rate_limiter: RateLimiter::new(rate_limit_per_min, 60),
         auth_lease_secs,
         require_mtls: !allow_insecure_http,
         metrics: CoreMetrics::default(),
@@ -95,7 +102,7 @@ async fn main() -> Result<()> {
 
         let tls_config = build_mtls_server_config(&ca_cert, &server_cert, &server_key)?;
         tracing::info!(bind = %bind_addr, "starting Elyvienne Core with TLS 1.3 mTLS");
-        serve_mtls(listener, tls_config, app).await?;
+        serve_mtls_with_shutdown(listener, tls_config, app, shutdown_signal()).await?;
     }
 
     Ok(())

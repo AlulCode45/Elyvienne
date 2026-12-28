@@ -12,6 +12,7 @@ use elyvienne_common::api::{
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_core::db::CoreRepository;
 use elyvienne_core::metrics::CoreMetrics;
+use elyvienne_core::ratelimit::RateLimiter;
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
@@ -51,6 +52,7 @@ async fn setup_harness(require_mtls: bool) -> TestHarness {
         core_signing_key,
         admin_token: Zeroizing::new(ADMIN_TOKEN.to_string()),
         replay_cache: ReplayCache::default(),
+        rate_limiter: RateLimiter::default(),
         auth_lease_secs: 30,
         require_mtls,
         metrics: CoreMetrics::default(),
@@ -641,4 +643,67 @@ async fn admin_key_export_endpoint_test() {
     assert_eq!(resp.client_id, "client_exp");
     assert_eq!(resp.key_version, 1);
     assert_eq!(resp.kek_hex.len(), 64);
+}
+
+#[tokio::test]
+async fn replay_cache_capacity_and_rate_limiter_tests() {
+    // 1. ReplayCache capacity saturation -> 429 REPLAY_CACHE_SATURATED
+    let cache = ReplayCache::with_capacity(30, 60, 2);
+    let now = Utc::now().timestamp();
+    assert!(cache.validate_and_record("r1", now).is_ok());
+    assert!(cache.validate_and_record("r2", now).is_ok());
+    let err = cache.validate_and_record("r3", now).unwrap_err();
+    assert!(err.to_string().contains("REPLAY_CACHE_SATURATED"));
+
+    // 2. RateLimiter per-client -> 429 TOO_MANY_REQUESTS on /api/v1/agent/authenticate
+    let repo = CoreRepository::connect_and_migrate("sqlite::memory:")
+        .await
+        .unwrap();
+    let state = Arc::new(CoreState {
+        repo,
+        master_key: MasterKey::generate(),
+        core_signing_key: SigningKeyPair::generate(),
+        admin_token: Zeroizing::new(ADMIN_TOKEN.to_string()),
+        replay_cache: ReplayCache::default(),
+        rate_limiter: RateLimiter::new(2, 60),
+        auth_lease_secs: 30,
+        require_mtls: false,
+        metrics: CoreMetrics::default(),
+    });
+    let app = build_router(state.clone());
+    let h = TestHarness {
+        app,
+        state,
+        core_pub: [0u8; 32],
+    };
+    let agent_signer = SigningKeyPair::generate();
+    register_client(&h, "client_rl", &agent_signer).await;
+
+    for i in 0..2 {
+        let req = build_auth_request("client_rl", &agent_signer, 0);
+        let (st, _) = send_json(
+            &h.app,
+            "POST",
+            "/api/v1/agent/authenticate",
+            Some(serde_json::to_value(req).unwrap()),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "req {i} should succeed");
+    }
+
+    let req3 = build_auth_request("client_rl", &agent_signer, 0);
+    let (st3, bytes3) = send_json(
+        &h.app,
+        "POST",
+        "/api/v1/agent/authenticate",
+        Some(serde_json::to_value(req3).unwrap()),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st3, StatusCode::TOO_MANY_REQUESTS);
+    let err: ApiErrorEnvelope = serde_json::from_slice(&bytes3).unwrap();
+    assert_eq!(err.error.code, "RATE_LIMIT_EXCEEDED");
 }

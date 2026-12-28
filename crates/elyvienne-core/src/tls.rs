@@ -10,6 +10,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use sha2::{Digest, Sha256};
 use std::fs::File;
+use std::future::Future;
 use std::io::BufReader;
 use std::path::Path;
 use std::sync::Arc;
@@ -38,6 +39,7 @@ pub fn build_mtls_server_config(
 
     let client_verifier =
         WebPkiClientVerifier::builder_with_provider(Arc::new(root_store), provider.clone())
+            .allow_unauthenticated()
             .build()
             .context("failed to build mTLS client verifier")?;
 
@@ -59,10 +61,29 @@ pub async fn serve_mtls(
     tls_config: Arc<ServerConfig>,
     app: Router,
 ) -> Result<()> {
+    serve_mtls_with_shutdown(listener, tls_config, app, std::future::pending()).await
+}
+
+pub async fn serve_mtls_with_shutdown<F>(
+    listener: TcpListener,
+    tls_config: Arc<ServerConfig>,
+    app: Router,
+    shutdown: F,
+) -> Result<()>
+where
+    F: Future<Output = ()> + Send,
+{
     let acceptor = TlsAcceptor::from(tls_config);
+    tokio::pin!(shutdown);
 
     loop {
-        let (tcp_stream, remote_addr) = listener.accept().await?;
+        let (tcp_stream, remote_addr) = tokio::select! {
+            _ = &mut shutdown => {
+                tracing::info!("mTLS server shutdown signal received");
+                break;
+            }
+            accepted = listener.accept() => accepted?,
+        };
         let acceptor = acceptor.clone();
         let app = app.clone();
 
@@ -102,6 +123,8 @@ pub async fn serve_mtls(
             }
         });
     }
+
+    Ok(())
 }
 
 fn load_certs(path: &Path) -> Result<Vec<CertificateDer<'static>>> {

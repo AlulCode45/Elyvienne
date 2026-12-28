@@ -11,6 +11,7 @@ use elyvienne_common::api::{
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_core::db::CoreRepository;
 use elyvienne_core::metrics::CoreMetrics;
+use elyvienne_core::ratelimit::RateLimiter;
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
@@ -36,6 +37,7 @@ async fn setup_app() -> (axum::Router, Arc<CoreState>) {
         core_signing_key: SigningKeyPair::generate(),
         admin_token: Zeroizing::new(ADMIN_TOKEN.to_string()),
         replay_cache: ReplayCache::default(),
+        rate_limiter: RateLimiter::default(),
         auth_lease_secs: 30,
         require_mtls: false,
         metrics: CoreMetrics::default(),

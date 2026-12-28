@@ -69,7 +69,7 @@ async fn handle_protected_request(
 
     state.metrics.requests_total.fetch_add(1, Ordering::Relaxed);
 
-    let (enc_path, _normalized_id) = match resolve_enc_path(&state.storage_root, &req_path) {
+    let (enc_path, normalized_id) = match resolve_enc_path(&state.storage_root, &req_path) {
         Ok(v) => v,
         Err(e) => {
             state
@@ -86,9 +86,24 @@ async fn handle_protected_request(
         .map_err(|e| AgentError::Internal(format!("invalid .enc header: {e}")))?;
 
     if header.client_id != state.client_id {
+        state
+            .metrics
+            .fail_closed_total
+            .fetch_add(1, Ordering::Relaxed);
         return Err(AgentError::Forbidden {
             code: "CLIENT_ID_MISMATCH".to_string(),
             message: "Encrypted resource belongs to a different client".to_string(),
+        });
+    }
+
+    if header.resource_id != normalized_id {
+        state
+            .metrics
+            .fail_closed_total
+            .fetch_add(1, Ordering::Relaxed);
+        return Err(AgentError::Forbidden {
+            code: "RESOURCE_ID_MISMATCH".to_string(),
+            message: "Encrypted resource metadata does not match requested path".to_string(),
         });
     }
 

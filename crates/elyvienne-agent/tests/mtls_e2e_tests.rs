@@ -5,6 +5,7 @@ use elyvienne_agent::proxy::{AgentState, build_agent_router};
 use elyvienne_common::domain::Algorithm;
 use elyvienne_core::db::CoreRepository;
 use elyvienne_core::metrics::CoreMetrics;
+use elyvienne_core::ratelimit::RateLimiter;
 use elyvienne_core::replay::ReplayCache;
 use elyvienne_core::routes::build_router;
 use elyvienne_core::state::CoreState;
@@ -165,6 +166,7 @@ async fn full_tls13_mtls_e2e_concurrency_rotation_and_revocation() {
         core_signing_key,
         admin_token: Zeroizing::new("admin-e2e-tok".to_string()),
         replay_cache: ReplayCache::default(),
+        rate_limiter: RateLimiter::default(),
         auth_lease_secs: 30,
         require_mtls: true,
         metrics: CoreMetrics::default(),
@@ -349,6 +351,29 @@ async fn full_tls13_mtls_e2e_concurrency_rotation_and_revocation() {
     .unwrap();
     let rogue_err = rogue_client.authenticate().await.unwrap_err();
     assert!(rogue_err.to_string().contains("MTLS_IDENTITY_MISMATCH"));
+
+    // 5. Browser (no client cert) can access /healthz and /dashboard over TLS,
+    //    but Agent endpoints without client cert are rejected with MTLS_REQUIRED.
+    let ca_pem = fs::read(&pki.ca_pem_path).unwrap();
+    let ca_cert = reqwest::Certificate::from_pem(&ca_pem).unwrap();
+    let browser = reqwest::Client::builder()
+        .use_rustls_tls()
+        .add_root_certificate(ca_cert)
+        .build()
+        .unwrap();
+    let health_resp = browser
+        .get(format!("https://127.0.0.1:{}/healthz", core_addr.port()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(health_resp.status(), reqwest::StatusCode::OK);
+
+    let dash_resp = browser
+        .get(format!("https://127.0.0.1:{}/dashboard", core_addr.port()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(dash_resp.status(), reqwest::StatusCode::OK);
 
     core_task.abort();
     agent_task.abort();
