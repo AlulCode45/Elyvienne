@@ -6,7 +6,7 @@ namespace Elyvienne;
 
 class ElyvienneStreamWrapper
 {
-    /** @var array<string, array{client: ElyvienneClient, rootDir: string}> */
+    /** @var array<string, array{client: DecryptorInterface, rootDir: string}> */
     private static array $mounts = [];
 
     /** @var resource|null */
@@ -15,7 +15,7 @@ class ElyvienneStreamWrapper
     private string $data = '';
     private int $position = 0;
 
-    public static function register(ElyvienneClient $client, string $rootDir, string $scheme = 'elyvienne'): void
+    public static function register(DecryptorInterface $client, string $rootDir, string $scheme = 'elyvienne'): void
     {
         $realRoot = realpath($rootDir);
         if ($realRoot === false || !is_dir($realRoot)) {
@@ -130,7 +130,7 @@ class ElyvienneStreamWrapper
     }
 
     /**
-     * @return array{client: ElyvienneClient, encPath: string, resourceId: string}|null
+     * @return array{client: DecryptorInterface, encPath: string, resourceId: string}|null
      */
     private function resolveTarget(string $uri): ?array
     {

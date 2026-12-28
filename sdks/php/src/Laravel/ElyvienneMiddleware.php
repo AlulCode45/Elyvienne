@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Elyvienne\Laravel;
 
 use Closure;
-use Elyvienne\ElyvienneClient;
+use Elyvienne\DecryptorInterface;
 use Elyvienne\ElyvienneException;
 
 class ElyvienneMiddleware
 {
     public function __construct(
-        private readonly ElyvienneClient $client,
+        private readonly DecryptorInterface $client,
         private readonly string $rootDir,
         private readonly ?string $spaFallback = null,
     ) {

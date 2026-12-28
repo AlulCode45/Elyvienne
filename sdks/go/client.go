@@ -1,24 +1,17 @@
 package elyvienne
 
 import (
-	"bytes"
-	"container/list"
 	"context"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -38,33 +31,18 @@ type Config struct {
 	CacheCapacity      int
 }
 
-type cacheEntry struct {
-	key       string
-	dek       []byte
-	expiresAt time.Time
-}
-
-type inflightCall struct {
-	done chan struct{}
-	dek  []byte
-	err  error
-}
-
 // Client authorizes and decrypts ELVN v1 payloads in memory via Elyvienne Core.
 type Client struct {
-	coreURL       string
-	clientID      string
-	agentPrivKey  ed25519.PrivateKey
-	corePubKey    ed25519.PublicKey
-	httpClient    *http.Client
-	cacheTTL      time.Duration
-	cacheCapacity int
-
-	mu        sync.Mutex
-	cacheMap  map[string]*list.Element
-	cacheList *list.List
-	inflight  map[string]*inflightCall
+	coreURL      string
+	clientID     string
+	agentPrivKey ed25519.PrivateKey
+	corePubKey   ed25519.PublicKey
+	httpClient   *http.Client
+	cache        *dekCache
+	flight       *singleFlight
 }
+
+var _ Decryptor = (*Client)(nil)
 
 // NewClient constructs a new Elyvienne Client with optional TLS 1.3 mTLS configuration.
 func NewClient(cfg Config) (*Client, error) {
@@ -84,70 +62,30 @@ func NewClient(cfg Config) (*Client, error) {
 		return nil, &Error{Code: "INVALID_CONFIG", Message: "CorePublicKeyHex must be 32-byte hex", StatusCode: http.StatusBadRequest}
 	}
 
-	tlsCfg := &tls.Config{
-		MinVersion: tls.VersionTLS13,
-	}
-	if cfg.CACertPath != "" {
-		caPEM, err := os.ReadFile(cfg.CACertPath)
-		if err != nil {
-			return nil, &Error{Code: "INVALID_CONFIG", Message: fmt.Sprintf("Failed to read CACertPath: %v", err), StatusCode: http.StatusBadRequest}
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(caPEM) {
-			return nil, &Error{Code: "INVALID_CONFIG", Message: "Invalid CA PEM certificate", StatusCode: http.StatusBadRequest}
-		}
-		tlsCfg.RootCAs = pool
-	}
-	if cfg.ClientCertPath != "" && cfg.ClientKeyPath != "" {
-		cert, err := tls.LoadX509KeyPair(cfg.ClientCertPath, cfg.ClientKeyPath)
-		if err != nil {
-			return nil, &Error{Code: "INVALID_CONFIG", Message: fmt.Sprintf("Failed to load client mTLS keypair: %v", err), StatusCode: http.StatusBadRequest}
-		}
-		tlsCfg.Certificates = []tls.Certificate{cert}
+	httpClient, err := buildHTTPClient(cfg)
+	if err != nil {
+		return nil, err
 	}
 
-	timeout := cfg.Timeout
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
 	cacheTTL := cfg.CacheTTL
 	if cacheTTL == 0 {
 		cacheTTL = 15 * time.Second
 	}
-	cacheCap := cfg.CacheCapacity
-	if cacheCap <= 0 {
-		cacheCap = 1024
-	}
-
-	transport := &http.Transport{
-		TLSClientConfig: tlsCfg,
-	}
 
 	return &Client{
-		coreURL:       strings.TrimRight(cfg.CoreURL, "/"),
-		clientID:      cfg.ClientID,
-		agentPrivKey:  agentPrivKey,
-		corePubKey:    ed25519.PublicKey(corePubRaw),
-		httpClient:    &http.Client{Timeout: timeout, Transport: transport},
-		cacheTTL:      cacheTTL,
-		cacheCapacity: cacheCap,
-		cacheMap:      make(map[string]*list.Element),
-		cacheList:     list.New(),
-		inflight:      make(map[string]*inflightCall),
+		coreURL:      strings.TrimRight(cfg.CoreURL, "/"),
+		clientID:     cfg.ClientID,
+		agentPrivKey: agentPrivKey,
+		corePubKey:   ed25519.PublicKey(corePubRaw),
+		httpClient:   httpClient,
+		cache:        newDEKCache(cfg.CacheCapacity, cacheTTL),
+		flight:       newSingleFlight(),
 	}, nil
 }
 
 // ClearCache zeroizes and evicts all cached DEKs.
 func (c *Client) ClearCache() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	for elem := c.cacheList.Front(); elem != nil; elem = elem.Next() {
-		entry := elem.Value.(*cacheEntry)
-		clearBytes(entry.dek)
-	}
-	c.cacheMap = make(map[string]*list.Element)
-	c.cacheList.Init()
+	c.cache.clear()
 }
 
 // Authenticate verifies this client's Ed25519 identity with Elyvienne Core.
@@ -167,7 +105,7 @@ func (c *Client) Authenticate(ctx context.Context) error {
 		"signature":  sig,
 	}
 	var out map[string]any
-	return c.postJSON(ctx, "/api/v1/agent/authenticate", reqBody, &out)
+	return postJSON(ctx, c.httpClient, c.coreURL, "/api/v1/agent/authenticate", reqBody, &out)
 }
 
 // DecryptFile reads an .enc file and decrypts it in memory.
@@ -207,95 +145,21 @@ func (c *Client) getOrAuthorizeDEK(ctx context.Context, hdr *EncHeader) ([]byte,
 	wrappedHash := sha256.Sum256(hdr.WrappedDEK)
 	cacheKey := fmt.Sprintf("%s|%s|%d|%x", hdr.ClientID, hdr.ResourceID, hdr.KeyVersion, wrappedHash)
 
-	c.mu.Lock()
-	if dek := c.getCachedLocked(cacheKey); dek != nil {
-		c.mu.Unlock()
+	if dek := c.cache.get(cacheKey); dek != nil {
 		return dek, nil
 	}
-	if call, ok := c.inflight[cacheKey]; ok {
-		c.mu.Unlock()
-		select {
-		case <-call.done:
-			return call.dek, call.err
-		case <-ctx.Done():
-			return nil, &Error{Code: "CORE_UNAVAILABLE", Message: ctx.Err().Error(), StatusCode: http.StatusServiceUnavailable}
+
+	return c.flight.do(ctx, cacheKey, func() ([]byte, error) {
+		if dek := c.cache.get(cacheKey); dek != nil {
+			return dek, nil
 		}
-	}
-
-	call := &inflightCall{done: make(chan struct{})}
-	c.inflight[cacheKey] = call
-	c.mu.Unlock()
-
-	dek, expiresAt, err := c.authorizeWithCore(ctx, hdr)
-
-	c.mu.Lock()
-	delete(c.inflight, cacheKey)
-	if err == nil {
-		c.putCachedLocked(cacheKey, dek, expiresAt)
-	}
-	call.dek = dek
-	call.err = err
-	close(call.done)
-	c.mu.Unlock()
-
-	return dek, err
-}
-
-func (c *Client) getCachedLocked(key string) []byte {
-	if c.cacheTTL <= 0 {
-		return nil
-	}
-	elem, ok := c.cacheMap[key]
-	if !ok {
-		return nil
-	}
-	entry := elem.Value.(*cacheEntry)
-	if !time.Now().Before(entry.expiresAt) {
-		clearBytes(entry.dek)
-		c.cacheList.Remove(elem)
-		delete(c.cacheMap, key)
-		return nil
-	}
-	c.cacheList.MoveToFront(elem)
-	cp := make([]byte, len(entry.dek))
-	copy(cp, entry.dek)
-	return cp
-}
-
-func (c *Client) putCachedLocked(key string, dek []byte, coreExpiresAt time.Time) {
-	if c.cacheTTL <= 0 {
-		return
-	}
-	effective := time.Now().Add(c.cacheTTL)
-	if coreExpiresAt.Before(effective) {
-		effective = coreExpiresAt
-	}
-	if !time.Now().Before(effective) {
-		return
-	}
-
-	if existing, ok := c.cacheMap[key]; ok {
-		entry := existing.Value.(*cacheEntry)
-		clearBytes(entry.dek)
-		c.cacheList.Remove(existing)
-		delete(c.cacheMap, key)
-	}
-
-	for c.cacheList.Len() >= c.cacheCapacity {
-		oldest := c.cacheList.Back()
-		if oldest == nil {
-			break
+		dek, expiresAt, err := c.authorizeWithCore(ctx, hdr)
+		if err != nil {
+			return nil, err
 		}
-		oldEntry := oldest.Value.(*cacheEntry)
-		clearBytes(oldEntry.dek)
-		c.cacheList.Remove(oldest)
-		delete(c.cacheMap, oldEntry.key)
-	}
-
-	dekCopy := make([]byte, len(dek))
-	copy(dekCopy, dek)
-	elem := c.cacheList.PushFront(&cacheEntry{key: key, dek: dekCopy, expiresAt: effective})
-	c.cacheMap[key] = elem
+		c.cache.put(cacheKey, dek, expiresAt)
+		return dek, nil
+	})
 }
 
 type authorizeResponse struct {
@@ -339,7 +203,7 @@ func (c *Client) authorizeWithCore(ctx context.Context, hdr *EncHeader) ([]byte,
 	}
 
 	var authResp authorizeResponse
-	if err := c.postJSON(ctx, "/api/v1/decrypt/authorize", reqBody, &authResp); err != nil {
+	if err := postJSON(ctx, c.httpClient, c.coreURL, "/api/v1/decrypt/authorize", reqBody, &authResp); err != nil {
 		return nil, time.Time{}, err
 	}
 	if !authResp.Authorized {
@@ -388,68 +252,10 @@ func (c *Client) authorizeWithCore(ctx context.Context, hdr *EncHeader) ([]byte,
 
 	expiresAt, err := time.Parse(time.RFC3339Nano, authResp.ExpiresAt)
 	if err != nil {
-		expiresAt = time.Now().Add(c.cacheTTL)
+		expiresAt = time.Now().Add(c.cache.ttl)
 	}
 
 	return dek, expiresAt, nil
-}
-
-type coreErrorBody struct {
-	Error *struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-}
-
-func (c *Client) postJSON(ctx context.Context, path string, body any, out any) error {
-	rawBody, err := json.Marshal(body)
-	if err != nil {
-		return &Error{Code: "INTERNAL", Message: err.Error(), StatusCode: http.StatusInternalServerError}
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.coreURL+path, bytes.NewReader(rawBody))
-	if err != nil {
-		return &Error{Code: "INTERNAL", Message: err.Error(), StatusCode: http.StatusInternalServerError}
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return &Error{Code: "CORE_UNAVAILABLE", Message: err.Error(), StatusCode: http.StatusServiceUnavailable}
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return &Error{Code: "CORE_UNAVAILABLE", Message: err.Error(), StatusCode: http.StatusServiceUnavailable}
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var errBody coreErrorBody
-		_ = json.Unmarshal(respBytes, &errBody)
-		code := fmt.Sprintf("CORE_HTTP_%d", resp.StatusCode)
-		msg := "Core rejected request"
-		if errBody.Error != nil {
-			if errBody.Error.Code != "" {
-				code = errBody.Error.Code
-			}
-			if errBody.Error.Message != "" {
-				msg = errBody.Error.Message
-			}
-		}
-		status := http.StatusForbidden
-		if resp.StatusCode == http.StatusUnauthorized {
-			status = http.StatusUnauthorized
-		}
-		return &Error{Code: code, Message: msg, StatusCode: status}
-	}
-
-	if out != nil && len(respBytes) > 0 {
-		if err := json.Unmarshal(respBytes, out); err != nil {
-			return &Error{Code: "CORE_UNAVAILABLE", Message: err.Error(), StatusCode: http.StatusServiceUnavailable}
-		}
-	}
-	return nil
 }
 
 func randomUUIDv4() (string, error) {

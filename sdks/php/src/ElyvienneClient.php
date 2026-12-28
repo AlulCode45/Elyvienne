@@ -6,7 +6,7 @@ namespace Elyvienne;
 
 use FFI;
 
-class ElyvienneClient
+class ElyvienneClient implements DecryptorInterface
 {
     private const CDEF = <<<'C'
 typedef struct ElyvienneClient ElyvienneClient;

@@ -20,7 +20,7 @@ type MiddlewareOptions struct {
 
 // HTTPMiddleware returns an http.Handler (compatible with net/http, Chi, Echo, and Gin's gin.WrapH)
 // that decrypts .enc files on demand in memory and fails closed on authorization errors.
-func HTTPMiddleware(client *Client, opts MiddlewareOptions) http.Handler {
+func HTTPMiddleware(client Decryptor, opts MiddlewareOptions) http.Handler {
 	rootAbs, _ := filepath.Abs(opts.RootDir)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

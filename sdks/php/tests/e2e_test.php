@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../src/ElyvienneException.php';
+require_once __DIR__ . '/../src/DecryptorInterface.php';
 require_once __DIR__ . '/../src/ElyvienneClient.php';
 require_once __DIR__ . '/../src/ElyvienneStreamWrapper.php';
 
