@@ -2,6 +2,7 @@
 
 > **Nothing Revealed Without Authorization.**
 
+[![Release: v1.0.0](https://img.shields.io/badge/Release-v1.0.0-brightgreen.svg)](https://github.com/AlulCode45/Elyvienne/releases/tag/v1.0.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-Edition%202024-orange.svg)](https://www.rust-lang.org/)
 [![TLS](https://img.shields.io/badge/Transport-TLS%201.3%20mTLS-green.svg)](#4-runtime-decryption--authorization-flow)
@@ -11,8 +12,12 @@
 
 - **Product Requirements:** [PRD.md](./PRD.md)
 - **Technical Architecture & Specification:** [TECH_SPEC.md](./TECH_SPEC.md)
+- **Architecture Deep Dive:** [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
+- **HTTP API Reference:** [docs/API_REFERENCE.md](./docs/API_REFERENCE.md)
+- **CLI User Guide:** [docs/CLI_GUIDE.md](./docs/CLI_GUIDE.md)
 - **Production Deployment Guide:** [deploy/DEPLOYMENT.md](./deploy/DEPLOYMENT.md)
 - **Security Policy:** [SECURITY.md](./SECURITY.md)
+- **Changelog & v2.0 Roadmap:** [CHANGELOG.md](./CHANGELOG.md), [docs/ROADMAP_V2.md](./docs/ROADMAP_V2.md), [CONTRIBUTING.md](./CONTRIBUTING.md)
 
 ---
 
