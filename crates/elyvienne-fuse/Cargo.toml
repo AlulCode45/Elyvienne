@@ -1,0 +1,32 @@
+[package]
+name = "elyvienne-fuse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Universal read-only FUSE virtual filesystem for on-demand in-memory .enc decryption"
+
+[features]
+default = []
+linux-fuse = ["dep:fuser", "dep:libc"]
+
+[dependencies]
+elyvienne-common = { path = "../elyvienne-common" }
+elyvienne-crypto = { path = "../elyvienne-crypto" }
+elyvienne-agent = { path = "../elyvienne-agent" }
+tokio.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+sha2.workspace = true
+hex.workspace = true
+zeroize.workspace = true
+fuser = { version = "0.15", optional = true }
+libc = { version = "0.2", optional = true }
+
+[dev-dependencies]
+elyvienne-core = { path = "../elyvienne-core" }
+axum.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
