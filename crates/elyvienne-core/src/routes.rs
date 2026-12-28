@@ -5,6 +5,7 @@ use crate::state::CoreState;
 use crate::tls::PeerCertFingerprint;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
@@ -16,19 +17,32 @@ use elyvienne_common::api::{
     ClientKeySummary, ClientStatusResponse, ClientSummary, CreateClientRequest,
     CreateClientResponse, DashboardOverviewResponse, DecryptAuthorizeRequest,
     DecryptAuthorizeResponse, KeyExportRequest, KeyExportResponse, KeyRotateRequest,
-    KeyRotateResponse, RevokeClientRequest, RevokeClientResponse, UpdateClientStatusRequest,
+    KeyRotateResponse, RevocationEvent, RevokeClientRequest, RevokeClientResponse,
+    UpdateClientStatusRequest,
 };
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_crypto::{
     WRAPPED_DEK_LEN, canonical_authenticate_payload, canonical_authorize_request_payload,
-    canonical_authorize_response_payload, verify_signature, wrap_dek_for_transport,
+    canonical_authorize_response_payload, canonical_events_payload, verify_signature,
+    wrap_dek_for_transport,
 };
+use futures_util::stream::Stream;
 use serde::Deserialize;
 use serde_json::json;
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration as StdDuration;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
+
+#[derive(Debug, Deserialize)]
+pub struct AgentEventsQuery {
+    pub client_id: String,
+    pub request_id: String,
+    pub timestamp: i64,
+    pub signature: String,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct AuthorizationsQuery {
@@ -48,6 +62,7 @@ pub fn build_router(state: Arc<CoreState>) -> Router {
         .merge(dashboard_routes())
         .route("/healthz", get(healthz))
         .route("/api/v1/agent/authenticate", post(agent_authenticate))
+        .route("/api/v1/agent/events", get(agent_events))
         .route("/api/v1/decrypt/authorize", post(decrypt_authorize))
         .route("/api/v1/admin/overview", get(admin_overview))
         .route("/api/v1/admin/metrics", get(admin_metrics))
@@ -139,6 +154,63 @@ async fn agent_authenticate(
         active_key_version,
         server_time: now_rfc3339(),
     }))
+}
+
+async fn agent_events(
+    State(state): State<Arc<CoreState>>,
+    peer_fp: Option<Extension<PeerCertFingerprint>>,
+    Query(q): Query<AgentEventsQuery>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, CoreError> {
+    state.rate_limiter.check(&q.client_id)?;
+    if let Err(err) = state
+        .replay_cache
+        .validate_and_record(&q.request_id, q.timestamp)
+    {
+        state
+            .metrics
+            .replay_rejected_total
+            .fetch_add(1, Ordering::Relaxed);
+        return Err(err);
+    }
+
+    let client = state.repo.get_client(&q.client_id).await?;
+    verify_mtls_identity(&state, peer_fp, &client)?;
+
+    let payload = canonical_events_payload(&q.client_id, &q.request_id, q.timestamp);
+    verify_client_signature(&client, &payload, &q.signature)?;
+    ensure_client_active(&client, &state, None, &q.request_id, "AUTH_FAIL").await?;
+
+    let rx = state.revocation_tx.subscribe();
+    let target_client = client.client_id;
+
+    let stream = futures_util::stream::unfold(rx, move |mut rx| {
+        let target_client = target_client.clone();
+        async move {
+            loop {
+                match rx.recv().await {
+                    Ok(ev) if ev.client_id == target_client => {
+                        let json_str = serde_json::to_string(&ev).unwrap_or_default();
+                        let event = Event::default().event("revocation").data(json_str);
+                        return Some((Ok(event), rx));
+                    }
+                    Ok(_) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        let ev = RevocationEvent {
+                            client_id: target_client.clone(),
+                            reason: "STREAM_LAGGED".to_string(),
+                            key_version: None,
+                        };
+                        let json_str = serde_json::to_string(&ev).unwrap_or_default();
+                        let event = Event::default().event("revocation").data(json_str);
+                        return Some((Ok(event), rx));
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        }
+    });
+
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(StdDuration::from_secs(15))))
 }
 
 async fn decrypt_authorize(
@@ -478,6 +550,17 @@ async fn update_client_status(
         )
         .await?;
 
+    if matches!(
+        updated.status,
+        ClientStatus::Suspended | ClientStatus::Expired | ClientStatus::Revoked
+    ) {
+        let _ = state.revocation_tx.send(RevocationEvent {
+            client_id: updated.client_id.clone(),
+            reason: format!("CLIENT_{}", updated.status),
+            key_version: None,
+        });
+    }
+
     Ok(Json(ClientStatusResponse {
         client_id: updated.client_id,
         status: updated.status,
@@ -519,6 +602,14 @@ async fn rotate_client_key(
         .metrics
         .key_rotations_total
         .fetch_add(1, Ordering::Relaxed);
+
+    if req.emergency {
+        let _ = state.revocation_tx.send(RevocationEvent {
+            client_id: client_id.clone(),
+            reason: "KEY_REVOKED".to_string(),
+            key_version: Some(prev_ver),
+        });
+    }
 
     Ok(Json(KeyRotateResponse {
         client_id,
@@ -599,6 +690,12 @@ async fn revoke_client(
         .metrics
         .client_revocations_total
         .fetch_add(1, Ordering::Relaxed);
+
+    let _ = state.revocation_tx.send(RevocationEvent {
+        client_id: updated.client_id.clone(),
+        reason: "CLIENT_REVOKED".to_string(),
+        key_version: None,
+    });
 
     Ok(Json(RevokeClientResponse {
         client_id: updated.client_id,

@@ -3,7 +3,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use elyvienne_agent::cache::AuthCache;
 use elyvienne_agent::core_client::CoreClient;
 use elyvienne_agent::metrics::AgentMetrics;
-use elyvienne_agent::proxy::{AgentState, build_agent_router};
+use elyvienne_agent::proxy::{AgentState, SingleFlight, build_agent_router};
 use elyvienne_common::domain::{Algorithm, ClientStatus};
 use elyvienne_core::db::CoreRepository;
 use elyvienne_core::metrics::CoreMetrics;
@@ -69,6 +69,7 @@ async fn start_live_core() -> LiveCore {
         auth_lease_secs: 30,
         require_mtls: false,
         metrics: CoreMetrics::default(),
+        revocation_tx: CoreState::new_revocation_channel(),
     });
 
     let app = build_router(state.clone());
@@ -140,6 +141,7 @@ fn build_agent_app(core: &LiveCore, storage_root: &Path, cache_ttl_secs: i64) ->
         core_client,
         auth_cache: AuthCache::new(64, cache_ttl_secs),
         metrics: AgentMetrics::default(),
+        inflight: SingleFlight::default(),
     });
     build_agent_router(state)
 }

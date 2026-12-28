@@ -14,12 +14,31 @@ use bytes::Bytes;
 use elyvienne_crypto::{EncHeader, InMemoryDecryptor, TAG_LEN};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use tokio::sync::mpsc;
+use std::sync::{Arc, Mutex as StdMutex, Weak};
+use tokio::sync::{Mutex as AsyncMutex, mpsc};
+
+#[derive(Default)]
+pub struct SingleFlight {
+    locks: StdMutex<HashMap<CacheKey, Weak<AsyncMutex<()>>>>,
+}
+
+impl SingleFlight {
+    pub fn lock_for(&self, key: &CacheKey) -> Arc<AsyncMutex<()>> {
+        let mut guard = self.locks.lock().expect("single-flight mutex poisoned");
+        guard.retain(|_, v| v.strong_count() > 0);
+        if let Some(existing) = guard.get(key).and_then(|w| w.upgrade()) {
+            return existing;
+        }
+        let created = Arc::new(AsyncMutex::new(()));
+        guard.insert(key.clone(), Arc::downgrade(&created));
+        created
+    }
+}
 
 pub struct AgentState {
     pub client_id: String,
@@ -27,6 +46,7 @@ pub struct AgentState {
     pub core_client: CoreClient,
     pub auth_cache: AuthCache,
     pub metrics: AgentMetrics,
+    pub inflight: SingleFlight,
 }
 
 pub fn build_agent_router(state: Arc<AgentState>) -> Router {
@@ -125,25 +145,36 @@ async fn handle_protected_request(
             .fetch_add(1, Ordering::Relaxed);
         cached.dek
     } else {
-        state
-            .metrics
-            .cache_misses_total
-            .fetch_add(1, Ordering::Relaxed);
-        let (dek, auth_id, expires_at) = match state.core_client.authorize_decryption(&header).await
-        {
-            Ok(v) => v,
-            Err(e) => {
-                state
-                    .metrics
-                    .fail_closed_total
-                    .fetch_add(1, Ordering::Relaxed);
-                return Err(e);
-            }
-        };
-        state
-            .auth_cache
-            .insert(cache_key, dek.clone(), auth_id, expires_at);
-        dek
+        let sf_lock = state.inflight.lock_for(&cache_key);
+        let _sf_guard = sf_lock.lock().await;
+
+        if let Some(cached) = state.auth_cache.get(&cache_key) {
+            state
+                .metrics
+                .cache_hits_total
+                .fetch_add(1, Ordering::Relaxed);
+            cached.dek
+        } else {
+            state
+                .metrics
+                .cache_misses_total
+                .fetch_add(1, Ordering::Relaxed);
+            let (dek, auth_id, expires_at) =
+                match state.core_client.authorize_decryption(&header).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        state
+                            .metrics
+                            .fail_closed_total
+                            .fetch_add(1, Ordering::Relaxed);
+                        return Err(e);
+                    }
+                };
+            state
+                .auth_cache
+                .insert(cache_key, dek.clone(), auth_id, expires_at);
+            dek
+        }
     };
 
     let content_type = header.content_type.clone();

@@ -1,7 +1,7 @@
 use elyvienne_agent::cache::AuthCache;
 use elyvienne_agent::core_client::CoreClient;
 use elyvienne_agent::metrics::AgentMetrics;
-use elyvienne_agent::proxy::{AgentState, build_agent_router};
+use elyvienne_agent::proxy::{AgentState, SingleFlight, build_agent_router};
 use elyvienne_common::domain::Algorithm;
 use elyvienne_core::db::CoreRepository;
 use elyvienne_core::metrics::CoreMetrics;
@@ -49,6 +49,7 @@ async fn start_core_with_db(
         auth_lease_secs: 30,
         require_mtls: false,
         metrics: CoreMetrics::default(),
+        revocation_tx: CoreState::new_revocation_channel(),
     });
     let app = build_router(state.clone());
     let listener = TcpListener::bind(bind_addr).await.unwrap();
@@ -220,6 +221,7 @@ async fn concurrent_load_100_requests_and_metrics_test() {
         core_client,
         auth_cache: AuthCache::new(64, 30),
         metrics: AgentMetrics::default(),
+        inflight: SingleFlight::default(),
     });
     let agent_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agent_addr = agent_listener.local_addr().unwrap();
@@ -347,6 +349,7 @@ async fn core_outage_and_persistent_sqlite_recovery_test() {
         core_client,
         auth_cache: AuthCache::new(16, 0),
         metrics: AgentMetrics::default(),
+        inflight: SingleFlight::default(),
     });
     let agent_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agent_addr = agent_listener.local_addr().unwrap();
@@ -442,6 +445,7 @@ async fn concurrent_zero_downtime_rotation_and_revocation_test() {
         core_client,
         auth_cache: AuthCache::new(64, 0),
         metrics: AgentMetrics::default(),
+        inflight: SingleFlight::default(),
     });
     let agent_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agent_addr = agent_listener.local_addr().unwrap();

@@ -67,6 +67,7 @@ async fn main() -> Result<()> {
         auth_lease_secs,
         require_mtls: !allow_insecure_http,
         metrics: CoreMetrics::default(),
+        revocation_tx: CoreState::new_revocation_channel(),
     });
 
     let app = build_router(state);

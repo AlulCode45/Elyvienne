@@ -56,6 +56,7 @@ async fn setup_harness(require_mtls: bool) -> TestHarness {
         auth_lease_secs: 30,
         require_mtls,
         metrics: CoreMetrics::default(),
+        revocation_tx: CoreState::new_revocation_channel(),
     });
     let app = build_router(state.clone());
 
@@ -669,6 +670,7 @@ async fn replay_cache_capacity_and_rate_limiter_tests() {
         auth_lease_secs: 30,
         require_mtls: false,
         metrics: CoreMetrics::default(),
+        revocation_tx: CoreState::new_revocation_channel(),
     });
     let app = build_router(state.clone());
     let h = TestHarness {

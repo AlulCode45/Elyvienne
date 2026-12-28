@@ -172,6 +172,13 @@ pub struct AuditLogItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RevocationEvent {
+    pub client_id: String,
+    pub reason: String,
+    pub key_version: Option<KeyVersion>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ApiErrorEnvelope {
     pub error: ApiErrorBody,
 }

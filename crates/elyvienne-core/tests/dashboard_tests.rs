@@ -41,6 +41,7 @@ async fn setup_app() -> (axum::Router, Arc<CoreState>) {
         auth_lease_secs: 30,
         require_mtls: false,
         metrics: CoreMetrics::default(),
+        revocation_tx: CoreState::new_revocation_channel(),
     });
     let app = build_router(state.clone());
     (app, state)

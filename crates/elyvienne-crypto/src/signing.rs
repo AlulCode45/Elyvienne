@@ -6,6 +6,10 @@ pub fn canonical_authenticate_payload(
     format!("POST|/api/v1/agent/authenticate|{client_id}|{request_id}|{timestamp}").into_bytes()
 }
 
+pub fn canonical_events_payload(client_id: &str, request_id: &str, timestamp: i64) -> Vec<u8> {
+    format!("GET|/api/v1/agent/events|{client_id}|{request_id}|{timestamp}").into_bytes()
+}
+
 pub fn canonical_authorize_request_payload(
     client_id: &str,
     resource_id: &str,

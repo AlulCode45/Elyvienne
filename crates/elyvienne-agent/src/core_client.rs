@@ -1,19 +1,21 @@
 use crate::error::AgentError;
+use crate::proxy::AgentState;
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use chrono::{DateTime, Utc};
 use elyvienne_common::api::{
     ApiErrorEnvelope, AuthenticateRequest, AuthenticateResponse, DecryptAuthorizeRequest,
-    DecryptAuthorizeResponse,
+    DecryptAuthorizeResponse, RevocationEvent,
 };
 use elyvienne_crypto::{
     DataEncryptionKey, EncHeader, SigningKeyPair, TransportEphemeralKeyPair,
     canonical_authenticate_payload, canonical_authorize_request_payload,
-    canonical_authorize_response_payload, verify_signature,
+    canonical_authorize_response_payload, canonical_events_payload, verify_signature,
 };
 use reqwest::{Certificate, Client, Identity};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -25,6 +27,7 @@ pub struct CoreMtlsConfig<'a> {
 
 pub struct CoreClient {
     http: Client,
+    stream_http: Client,
     core_base_url: String,
     client_id: String,
     agent_signing_key: SigningKeyPair,
@@ -42,6 +45,7 @@ impl CoreClient {
         mtls: Option<CoreMtlsConfig<'_>>,
     ) -> Result<Self> {
         let mut builder = Client::builder().timeout(timeout);
+        let mut stream_builder = Client::builder().connect_timeout(timeout);
 
         if let Some(tls) = mtls {
             let ca_pem = std::fs::read(tls.ca_cert_path).with_context(|| {
@@ -61,14 +65,24 @@ impl CoreClient {
             builder = builder
                 .use_rustls_tls()
                 .min_tls_version(reqwest::tls::Version::TLS_1_3)
+                .add_root_certificate(ca_cert.clone())
+                .identity(identity.clone());
+
+            stream_builder = stream_builder
+                .use_rustls_tls()
+                .min_tls_version(reqwest::tls::Version::TLS_1_3)
                 .add_root_certificate(ca_cert)
                 .identity(identity);
         }
 
         let http = builder.build().context("failed to build reqwest client")?;
+        let stream_http = stream_builder
+            .build()
+            .context("failed to build reqwest stream client")?;
 
         Ok(Self {
             http,
+            stream_http,
             core_base_url: core_base_url.trim_end_matches('/').to_string(),
             client_id,
             agent_signing_key,
@@ -249,4 +263,74 @@ impl CoreClient {
 
         Ok((dek, auth_resp.authorization_id, expires_at))
     }
+
+    pub async fn connect_events_stream(&self) -> Result<reqwest::Response, AgentError> {
+        let request_id = Uuid::now_v7().to_string();
+        let timestamp = Utc::now().timestamp();
+        let payload = canonical_events_payload(&self.client_id, &request_id, timestamp);
+        let sig = B64.encode(self.agent_signing_key.sign(&payload));
+
+        let url = format!("{}/api/v1/agent/events", self.core_base_url);
+        let resp = self
+            .stream_http
+            .get(&url)
+            .query(&[
+                ("client_id", self.client_id.as_str()),
+                ("request_id", request_id.as_str()),
+                ("timestamp", &timestamp.to_string()),
+                ("signature", sig.as_str()),
+            ])
+            .send()
+            .await
+            .map_err(|e| AgentError::ServiceUnavailable(format!("{e:?}")))?;
+
+        if !resp.status().is_success() {
+            return Err(AgentError::Forbidden {
+                code: format!("CORE_HTTP_{}", resp.status().as_u16()),
+                message: "Core rejected event stream subscription".to_string(),
+            });
+        }
+
+        Ok(resp)
+    }
+}
+
+/// Spawns a background SSE listener that clears the local `AuthCache` immediately
+/// whenever Core broadcasts a revocation, suspension, or emergency key-rotation event.
+pub fn spawn_revocation_listener(state: Arc<AgentState>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            match state.core_client.connect_events_stream().await {
+                Ok(mut resp) => {
+                    tracing::info!(client_id = %state.client_id, "connected to Core revocation SSE stream");
+                    let mut buf = String::new();
+                    while let Ok(Some(chunk)) = resp.chunk().await {
+                        buf.push_str(&String::from_utf8_lossy(&chunk));
+                        while let Some(pos) = buf.find('\n') {
+                            let line = buf[..pos].trim_end_matches('\r').to_string();
+                            buf.drain(..=pos);
+                            if let Some(json_str) = line.strip_prefix("data:") {
+                                let json_str = json_str.trim();
+                                if let Ok(ev) = serde_json::from_str::<RevocationEvent>(json_str)
+                                    && ev.client_id == state.client_id
+                                {
+                                    tracing::warn!(
+                                        client_id = %ev.client_id,
+                                        reason = %ev.reason,
+                                        "received real-time revocation event; clearing auth cache"
+                                    );
+                                    state.auth_cache.clear();
+                                }
+                            }
+                        }
+                    }
+                    tracing::debug!("Core SSE stream ended; reconnecting");
+                }
+                Err(err) => {
+                    tracing::debug!(error = %err, "Core SSE stream unavailable; retrying");
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
 }

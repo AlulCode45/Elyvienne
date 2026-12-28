@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use elyvienne_agent::cache::AuthCache;
-use elyvienne_agent::core_client::{CoreClient, CoreMtlsConfig};
+use elyvienne_agent::core_client::{CoreClient, CoreMtlsConfig, spawn_revocation_listener};
 use elyvienne_agent::metrics::AgentMetrics;
-use elyvienne_agent::proxy::{AgentState, build_agent_router};
+use elyvienne_agent::proxy::{AgentState, SingleFlight, build_agent_router};
 use elyvienne_crypto::SigningKeyPair;
 use std::env;
 use std::path::PathBuf;
@@ -84,7 +84,10 @@ async fn main() -> Result<()> {
         core_client,
         auth_cache: AuthCache::new(cache_capacity, cache_ttl_secs),
         metrics: AgentMetrics::default(),
+        inflight: SingleFlight::default(),
     });
+
+    let _sse_handle = spawn_revocation_listener(state.clone());
 
     let app = build_agent_router(state);
     let listener = TcpListener::bind(&bind_addr)

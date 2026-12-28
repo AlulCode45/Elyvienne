@@ -19,5 +19,5 @@ pub use keys::{
 };
 pub use signing::{
     canonical_authenticate_payload, canonical_authorize_request_payload,
-    canonical_authorize_response_payload,
+    canonical_authorize_response_payload, canonical_events_payload,
 };

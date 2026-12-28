@@ -1,7 +1,7 @@
 use elyvienne_agent::cache::AuthCache;
 use elyvienne_agent::core_client::{CoreClient, CoreMtlsConfig};
 use elyvienne_agent::metrics::AgentMetrics;
-use elyvienne_agent::proxy::{AgentState, build_agent_router};
+use elyvienne_agent::proxy::{AgentState, SingleFlight, build_agent_router};
 use elyvienne_common::domain::Algorithm;
 use elyvienne_core::db::CoreRepository;
 use elyvienne_core::metrics::CoreMetrics;
@@ -170,6 +170,7 @@ async fn full_tls13_mtls_e2e_concurrency_rotation_and_revocation() {
         auth_lease_secs: 30,
         require_mtls: true,
         metrics: CoreMetrics::default(),
+        revocation_tx: CoreState::new_revocation_channel(),
     });
 
     // Encrypt multi-file site with key_version 1
@@ -248,6 +249,7 @@ async fn full_tls13_mtls_e2e_concurrency_rotation_and_revocation() {
         core_client,
         auth_cache: AuthCache::new(64, 15),
         metrics: AgentMetrics::default(),
+        inflight: SingleFlight::default(),
     });
     let agent_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agent_addr = agent_listener.local_addr().unwrap();

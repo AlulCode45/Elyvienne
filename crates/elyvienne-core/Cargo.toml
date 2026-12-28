@@ -17,6 +17,7 @@ elyvienne-common = { path = "../elyvienne-common" }
 elyvienne-crypto = { path = "../elyvienne-crypto" }
 tokio.workspace = true
 axum.workspace = true
+futures-util.workspace = true
 tower.workspace = true
 sqlx.workspace = true
 chrono.workspace = true
