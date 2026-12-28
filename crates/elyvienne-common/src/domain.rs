@@ -75,6 +75,38 @@ impl fmt::Display for Algorithm {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AdminRole {
+    Viewer,
+    Operator,
+    SecurityAdmin,
+}
+
+impl AdminRole {
+    pub const fn rank(self) -> u8 {
+        match self {
+            Self::Viewer => 1,
+            Self::Operator => 2,
+            Self::SecurityAdmin => 3,
+        }
+    }
+
+    pub const fn permits(self, required: Self) -> bool {
+        self.rank() >= required.rank()
+    }
+}
+
+impl fmt::Display for AdminRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Viewer => write!(f, "VIEWER"),
+            Self::Operator => write!(f, "OPERATOR"),
+            Self::SecurityAdmin => write!(f, "SECURITY_ADMIN"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

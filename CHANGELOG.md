@@ -3,6 +3,23 @@
 All notable changes to **Elyvienne** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-28
+
+### Added
+- **C-ABI Shared Engine (`crates/elyvienne-ffi`):** `libelyvienne_ffi` (`cdylib` / `staticlib` / `rlib`) + `include/elyvienne.h` exposing `elyvienne_version`, `elyvienne_client_new`, `elyvienne_decrypt_file`, `elyvienne_decrypt_bytes`, `elyvienne_cache_clear`, `elyvienne_buffer_free` (with `Zeroize`), and `elyvienne_client_free`, backed by `SingleFlight`, bounded LRU `AuthCache`, and SSE revocation.
+- **Python SDK (`sdks/python`):** `ctypes` binding to `libelyvienne_ffi`, `sys.meta_path` in-memory import hook (`sys.dont_write_bytecode = True`), `ElyvienneASGIMiddleware` (FastAPI/Starlette), and `ElyvienneWSGIMiddleware` (Django/Flask).
+- **Node.js SDK (`sdks/node`):** Zero-dependency ESM package (`@elyvienne/node`) implementing `ELVN` v1, ephemeral `X25519 + HKDF-SHA-256 + AES-256-KW`, ESM loader (`module.register`), and `createElyvienneMiddleware` (Express/Connect/Next.js).
+- **PHP SDK (`sdks/php`):** Composer package (`elyvienne/elyvienne-php`) using PHP 8.2+ `ext-ffi`, `DecryptorInterface`, `elyvienne://` stream wrapper (supporting `file_get_contents` and `require`), and Laravel middleware + service provider.
+- **Go SDK (`sdks/go`):** Pure Go SDK (zero CGO) implementing `ELVN` v1 (`AES-256-GCM` & `ChaCha20-Poly1305`), RFC 3394 `AES-256-KW`, `SingleFlight`, bounded LRU/TTL cache, `Decryptor` interface, and `net/http` middleware (`HTTPMiddleware`).
+- **Virtual Filesystem (`crates/elyvienne-fuse`):** Read-only FUSE virtual filesystem (`--features linux-fuse`) with header-only `.enc` inode scanning, anti file-swap validation, $O(1)$ range decryption, and fail-closed `EACCES` on SSE revocation.
+- **Enterprise Core v2.0 (`crates/elyvienne-core`):**
+  - Multi-Admin RBAC (`VIEWER`, `OPERATOR`, `SECURITY_ADMIN`) with `/api/v1/admin/users` management endpoints and `0002_admin_users.sql` migrations for both SQLite and PostgreSQL.
+  - Pluggable `MasterKeyProvider` trait (`LocalMasterKeyProvider` and `VaultTransitKeyProvider` for HashiCorp Vault Transit).
+  - Pluggable `RevocationBus` trait (`InMemoryRevocationBus` and pure-Rust `RedisRevocationBus` RESP2 Pub/Sub).
+
+### Changed
+- Refactored `elyvienne-core` (`routes/`, `db/`), `elyvienne-cli` (`commands/`, `archive.rs`, `core_api.rs`), `elyvienne-ffi`, `sdks/go`, and `sdks/php` into modular SOLID components.
+
 ## [1.0.0] - 2026-12-28
 
 ### Added

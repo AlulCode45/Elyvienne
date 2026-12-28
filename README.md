@@ -2,7 +2,7 @@
 
 > **Nothing Revealed Without Authorization.**
 
-[![Release: v1.0.0](https://img.shields.io/badge/Release-v1.0.0-brightgreen.svg)](https://github.com/AlulCode45/Elyvienne/releases/tag/v1.0.0)
+[![Release: v2.0.0](https://img.shields.io/badge/Release-v2.0.0-brightgreen.svg)](https://github.com/AlulCode45/Elyvienne/releases/tag/v2.0.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-Edition%202024-orange.svg)](https://www.rust-lang.org/)
 [![TLS](https://img.shields.io/badge/Transport-TLS%201.3%20mTLS-green.svg)](#4-runtime-decryption--authorization-flow)
@@ -30,6 +30,7 @@
 - **Fail-Closed Posture:** Any Core outage, timeout, suspended/revoked client status, key revocation, or AEAD tag mismatch immediately rejects the request without releasing plaintext.
 - **Zero-Downtime Key Rotation & Instant Revocation:** Normal rotation keeps prior KEKs as `DECRYPT_ONLY`; emergency rotation or client revocation invalidates access immediately.
 - **HTTP `Range` & `HEAD` Support:** Fixed-stride chunking enables $O(1)$ byte-offset seeking for `206 Partial Content` responses.
+- **Universal v2.0 Ecosystem:** C-ABI shared library (`elyvienne-ffi`), native SDKs for **Python**, **Node.js**, **PHP**, and **Go**, Linux read-only virtual filesystem (`elyvienne-fuse`), Multi-Admin **RBAC**, **Vault Transit** KMS integration, and **Redis** Pub/Sub revocation bus.
 
 ---
 

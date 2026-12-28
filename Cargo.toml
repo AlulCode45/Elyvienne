@@ -6,10 +6,12 @@ members = [
     "crates/elyvienne-cli",
     "crates/elyvienne-core",
     "crates/elyvienne-agent",
+    "crates/elyvienne-ffi",
+    "crates/elyvienne-fuse",
 ]
 
 [workspace.package]
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 license = "MIT"
 

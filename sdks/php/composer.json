@@ -1,0 +1,15 @@
+{
+  "name": "elyvienne/elyvienne-php",
+  "description": "Elyvienne v2 PHP SDK with native FFI client, in-memory elyvienne:// stream wrapper, and Laravel middleware",
+  "type": "library",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.2",
+    "ext-ffi": "*"
+  },
+  "autoload": {
+    "psr-4": {
+      "Elyvienne\\": "src/"
+    }
+  }
+}

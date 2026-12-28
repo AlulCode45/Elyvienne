@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "elyvienne"
+version = "2.0.0a1"
+description = "Python SDK, in-memory import hook, and FastAPI/Django middleware for Elyvienne"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "AlulCode45" }]
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["elyvienne*"]

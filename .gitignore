@@ -22,3 +22,10 @@
 .vscode/
 .idea/
 .local-demo/
+
+# Python / PHP / Node artifacts
+__pycache__/
+*.pyc
+*.pyo
+vendor/
+node_modules/
