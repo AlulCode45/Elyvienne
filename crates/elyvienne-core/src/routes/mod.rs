@@ -1,6 +1,7 @@
 mod admin_audit;
 mod admin_clients;
 mod admin_keys;
+mod admin_users;
 mod agent;
 mod auth;
 
@@ -26,6 +27,14 @@ pub fn build_router(state: Arc<CoreState>) -> Router {
         .route("/api/v1/decrypt/authorize", post(agent::decrypt_authorize))
         .route("/api/v1/admin/overview", get(admin_audit::admin_overview))
         .route("/api/v1/admin/metrics", get(admin_audit::admin_metrics))
+        .route(
+            "/api/v1/admin/users",
+            get(admin_users::list_admin_users).post(admin_users::create_admin_user),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/deactivate",
+            post(admin_users::deactivate_admin_user),
+        )
         .route(
             "/api/v1/clients",
             get(admin_clients::list_clients).post(admin_clients::create_client),

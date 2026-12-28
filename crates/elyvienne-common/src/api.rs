@@ -191,6 +191,30 @@ pub struct RevocationEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CreateAdminUserRequest {
+    pub email: String,
+    pub role: crate::domain::AdminRole,
+    #[serde(default)]
+    pub oidc_subject: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AdminUserSummary {
+    pub user_id: String,
+    pub email: String,
+    pub role: crate::domain::AdminRole,
+    pub oidc_subject: Option<String>,
+    pub active: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CreateAdminUserResponse {
+    pub user: AdminUserSummary,
+    pub api_token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ApiErrorEnvelope {
     pub error: ApiErrorBody,
 }

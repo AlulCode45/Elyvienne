@@ -6,13 +6,23 @@ use axum::extract::Extension;
 use axum::http::HeaderMap;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use elyvienne_common::domain::ClientStatus;
+use elyvienne_common::domain::{AdminRole, ClientStatus};
 use elyvienne_crypto::verify_signature;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::sync::atomic::Ordering;
 use subtle::ConstantTimeEq;
 
-pub(super) fn verify_admin_token(state: &CoreState, headers: &HeaderMap) -> Result<(), CoreError> {
+#[derive(Debug, Clone)]
+pub(super) struct AdminIdentity {
+    pub actor: String,
+}
+
+pub(super) async fn verify_admin_role(
+    state: &CoreState,
+    headers: &HeaderMap,
+    required: AdminRole,
+) -> Result<AdminIdentity, CoreError> {
     let auth_header = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -24,13 +34,37 @@ pub(super) fn verify_admin_token(state: &CoreState, headers: &HeaderMap) -> Resu
 
     let expected = state.admin_token.as_bytes();
     let provided = token.as_bytes();
-    if expected.len() != provided.len() || !bool::from(expected.ct_eq(provided)) {
+    if expected.len() == provided.len() && bool::from(expected.ct_eq(provided)) {
+        return Ok(AdminIdentity {
+            actor: "admin".to_string(),
+        });
+    }
+
+    let token_hash = hex::encode(Sha256::digest(provided));
+    let Some(user) = state
+        .repo
+        .get_active_admin_by_token_hash(&token_hash)
+        .await?
+    else {
         return Err(CoreError::unauthorized(
             "UNAUTHORIZED",
             "invalid admin token",
         ));
+    };
+
+    if !user.role.permits(required) {
+        return Err(CoreError::forbidden(
+            "INSUFFICIENT_ROLE",
+            format!(
+                "role {} cannot perform this action (requires {})",
+                user.role, required
+            ),
+        ));
     }
-    Ok(())
+
+    Ok(AdminIdentity {
+        actor: format!("admin:{}", user.email),
+    })
 }
 
 pub(super) fn verify_mtls_identity(

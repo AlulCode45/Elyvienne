@@ -1,4 +1,4 @@
-use super::auth::verify_admin_token;
+use super::auth::verify_admin_role;
 use crate::error::CoreError;
 use crate::state::CoreState;
 use axum::Json;
@@ -9,7 +9,7 @@ use elyvienne_common::api::{
     RevocationEvent, RevokeClientRequest, RevokeClientResponse, UpdateClientCredentialsRequest,
     UpdateClientStatusRequest,
 };
-use elyvienne_common::domain::ClientStatus;
+use elyvienne_common::domain::{AdminRole, ClientStatus};
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -19,7 +19,7 @@ pub(super) async fn create_client(
     headers: HeaderMap,
     Json(req): Json<CreateClientRequest>,
 ) -> Result<(StatusCode, Json<CreateClientResponse>), CoreError> {
-    verify_admin_token(&state, &headers)?;
+    let admin = verify_admin_role(&state, &headers, AdminRole::Operator).await?;
     if req.client_id.trim().is_empty() || req.client_id.len() > 128 {
         return Err(CoreError::bad_request(
             "INVALID_REQUEST",
@@ -68,7 +68,7 @@ pub(super) async fn create_client(
             "CLIENT_CREATED",
             Some(&client.client_id),
             None,
-            "admin",
+            &admin.actor,
             "SUCCESS",
             &json!({ "active_key_version": active_key_version }),
         )
@@ -91,7 +91,7 @@ pub(super) async fn get_client_status(
     headers: HeaderMap,
     Path(client_id): Path<String>,
 ) -> Result<Json<ClientStatusResponse>, CoreError> {
-    verify_admin_token(&state, &headers)?;
+    let _admin = verify_admin_role(&state, &headers, AdminRole::Viewer).await?;
     let client = state.repo.get_client(&client_id).await?;
     let active_key_version = state.repo.get_active_key_version(&client_id).await?;
 
@@ -109,7 +109,12 @@ pub(super) async fn update_client_status(
     Path(client_id): Path<String>,
     Json(req): Json<UpdateClientStatusRequest>,
 ) -> Result<Json<ClientStatusResponse>, CoreError> {
-    verify_admin_token(&state, &headers)?;
+    let required = if req.status == ClientStatus::Revoked {
+        AdminRole::SecurityAdmin
+    } else {
+        AdminRole::Operator
+    };
+    let admin = verify_admin_role(&state, &headers, required).await?;
     let updated = state
         .repo
         .update_client_status(&client_id, req.status)
@@ -122,7 +127,7 @@ pub(super) async fn update_client_status(
             "STATUS_CHANGE",
             Some(&updated.client_id),
             None,
-            "admin",
+            &admin.actor,
             "SUCCESS",
             &json!({ "new_status": updated.status }),
         )
@@ -153,7 +158,7 @@ pub(super) async fn update_client_credentials(
     Path(client_id): Path<String>,
     Json(req): Json<UpdateClientCredentialsRequest>,
 ) -> Result<Json<ClientSummary>, CoreError> {
-    verify_admin_token(&state, &headers)?;
+    let admin = verify_admin_role(&state, &headers, AdminRole::Operator).await?;
 
     let norm_fp = match req.mtls_cert_sha256.as_deref() {
         Some(raw) => {
@@ -203,7 +208,7 @@ pub(super) async fn update_client_credentials(
             "CREDENTIALS_UPDATED",
             Some(&summary.client_id),
             None,
-            "admin",
+            &admin.actor,
             "SUCCESS",
             &json!({
                 "updated_mtls_cert": norm_fp.is_some(),
@@ -222,7 +227,7 @@ pub(super) async fn revoke_client(
     Path(client_id): Path<String>,
     Json(req): Json<RevokeClientRequest>,
 ) -> Result<Json<RevokeClientResponse>, CoreError> {
-    verify_admin_token(&state, &headers)?;
+    let admin = verify_admin_role(&state, &headers, AdminRole::SecurityAdmin).await?;
     let updated = state.repo.revoke_client(&client_id).await?;
 
     state
@@ -231,7 +236,7 @@ pub(super) async fn revoke_client(
             "CLIENT_REVOKE",
             Some(&updated.client_id),
             None,
-            "admin",
+            &admin.actor,
             "SUCCESS",
             &json!({ "reason": req.reason }),
         )
@@ -258,7 +263,7 @@ pub(super) async fn list_clients(
     State(state): State<Arc<CoreState>>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<ClientSummary>>, CoreError> {
-    verify_admin_token(&state, &headers)?;
+    let _admin = verify_admin_role(&state, &headers, AdminRole::Viewer).await?;
     let clients = state.repo.list_clients().await?;
     Ok(Json(clients))
 }

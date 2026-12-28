@@ -1,4 +1,4 @@
-use super::auth::verify_admin_token;
+use super::auth::verify_admin_role;
 use crate::error::CoreError;
 use crate::state::CoreState;
 use axum::Json;
@@ -8,7 +8,7 @@ use elyvienne_common::api::{
     ClientKeySummary, KeyExportRequest, KeyExportResponse, KeyRotateRequest, KeyRotateResponse,
     RevocationEvent,
 };
-use elyvienne_common::domain::KeyStatus;
+use elyvienne_common::domain::{AdminRole, KeyStatus};
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -19,7 +19,7 @@ pub(super) async fn rotate_client_key(
     Path(client_id): Path<String>,
     Json(req): Json<KeyRotateRequest>,
 ) -> Result<Json<KeyRotateResponse>, CoreError> {
-    verify_admin_token(&state, &headers)?;
+    let admin = verify_admin_role(&state, &headers, AdminRole::Operator).await?;
     let (prev_ver, new_ver, prev_status) = state
         .repo
         .rotate_client_key(&client_id, req.emergency, &state.master_key)
@@ -31,7 +31,7 @@ pub(super) async fn rotate_client_key(
             "KEY_ROTATE",
             Some(&client_id),
             None,
-            "admin",
+            &admin.actor,
             "SUCCESS",
             &json!({
                 "previous_key_version": prev_ver,
@@ -69,7 +69,7 @@ pub(super) async fn export_client_key(
     Path(client_id): Path<String>,
     Json(req): Json<KeyExportRequest>,
 ) -> Result<Json<KeyExportResponse>, CoreError> {
-    verify_admin_token(&state, &headers)?;
+    let admin = verify_admin_role(&state, &headers, AdminRole::SecurityAdmin).await?;
     let _ = state.repo.get_client(&client_id).await?;
 
     let key_version = match req.key_version {
@@ -96,7 +96,7 @@ pub(super) async fn export_client_key(
             "KEY_EXPORT",
             Some(&client_id),
             None,
-            "admin",
+            &admin.actor,
             "SUCCESS",
             &json!({ "key_version": key_version }),
         )
@@ -114,7 +114,7 @@ pub(super) async fn list_client_keys(
     headers: HeaderMap,
     Path(client_id): Path<String>,
 ) -> Result<Json<Vec<ClientKeySummary>>, CoreError> {
-    verify_admin_token(&state, &headers)?;
+    let _admin = verify_admin_role(&state, &headers, AdminRole::Viewer).await?;
     let keys = state.repo.list_client_keys(&client_id).await?;
     Ok(Json(keys))
 }

@@ -1,3 +1,4 @@
+mod admins;
 mod audit;
 mod clients;
 mod keys;
@@ -7,7 +8,7 @@ pub use models::{AuditLogRecord, ClientKeyRecord, ClientRecord};
 
 use crate::error::CoreError;
 use chrono::{DateTime, Utc};
-use elyvienne_common::domain::{ClientStatus, KeyStatus};
+use elyvienne_common::domain::{AdminRole, ClientStatus, KeyStatus};
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use std::str::FromStr;
@@ -81,6 +82,17 @@ pub(super) fn parse_key_status(s: &str) -> Result<KeyStatus, CoreError> {
         "REVOKED" => Ok(KeyStatus::Revoked),
         other => Err(CoreError::Internal(format!(
             "unknown key status in DB: {other}"
+        ))),
+    }
+}
+
+pub(super) fn parse_admin_role(s: &str) -> Result<AdminRole, CoreError> {
+    match s {
+        "VIEWER" => Ok(AdminRole::Viewer),
+        "OPERATOR" => Ok(AdminRole::Operator),
+        "SECURITY_ADMIN" => Ok(AdminRole::SecurityAdmin),
+        other => Err(CoreError::Internal(format!(
+            "unknown admin role in DB: {other}"
         ))),
     }
 }

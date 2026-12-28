@@ -1,9 +1,11 @@
 pub mod dashboard;
 pub mod db;
 pub mod error;
+pub mod key_provider;
 pub mod metrics;
 pub mod ratelimit;
 pub mod replay;
+pub mod revocation_bus;
 pub mod routes;
 pub mod state;
 pub mod tls;
