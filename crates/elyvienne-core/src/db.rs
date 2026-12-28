@@ -738,17 +738,20 @@ impl CoreRepository {
         &self,
         client_id: Option<&str>,
         limit: i64,
+        offset: i64,
     ) -> Result<Vec<AuthorizationLogItem>, CoreError> {
         let capped_limit = limit.clamp(1, 500);
+        let safe_offset = offset.max(0);
         let rows: Vec<AuthorizationRow> = sqlx::query_as(
             "SELECT authorization_id, client_id, resource_id, key_version, request_id, decision, deny_reason, issued_at, expires_at
              FROM authorizations
              WHERE (?1 IS NULL OR client_id = ?1)
              ORDER BY issued_at DESC
-             LIMIT ?2",
+             LIMIT ?2 OFFSET ?3",
         )
         .bind(client_id)
         .bind(capped_limit)
+        .bind(safe_offset)
         .fetch_all(&self.pool)
         .await?;
 
@@ -785,19 +788,22 @@ impl CoreRepository {
         client_id: Option<&str>,
         event_type: Option<&str>,
         limit: i64,
+        offset: i64,
     ) -> Result<Vec<AuditLogItem>, CoreError> {
         let capped_limit = limit.clamp(1, 500);
+        let safe_offset = offset.max(0);
         let rows: Vec<AuditLogRow> = sqlx::query_as(
             "SELECT id, event_type, client_id, resource_id, actor, outcome, detail_json, created_at
              FROM audit_logs
              WHERE (?1 IS NULL OR client_id = ?1)
                AND (?2 IS NULL OR event_type = ?2)
              ORDER BY id DESC
-             LIMIT ?3",
+             LIMIT ?3 OFFSET ?4",
         )
         .bind(client_id)
         .bind(event_type)
         .bind(capped_limit)
+        .bind(safe_offset)
         .fetch_all(&self.pool)
         .await?;
 

@@ -37,6 +37,7 @@
         <button class="tab" data-tab="audit">Audit Logs</button>
       </nav>
       <div class="topbar-right">
+        <button id="autorefresh-btn" class="btn btn-ghost">Auto-Refresh: Off</button>
         <button id="refresh-btn" class="btn btn-ghost">Refresh</button>
         <button id="logout-btn" class="btn btn-ghost">Sign Out</button>
       </div>
@@ -100,6 +101,7 @@
               <div class="stacked-bar" id="auth-decision-bar"></div>
             </div>
           </div>
+          <div class="metrics-strip" id="overview-metrics-strip"></div>
         </div>
       </section>
 
@@ -161,6 +163,11 @@
             <tbody id="auth-tbody"></tbody>
           </table>
         </div>
+        <div class="pagination-bar">
+          <button id="auth-prev-btn" class="btn btn-ghost btn-sm">Previous</button>
+          <span id="auth-page-label" class="muted mono">Page 1</span>
+          <button id="auth-next-btn" class="btn btn-ghost btn-sm">Next</button>
+        </div>
       </section>
 
       <!-- AUDIT LOGS TAB -->
@@ -181,6 +188,8 @@
               <option value="CLIENT_CREATED">CLIENT_CREATED</option>
               <option value="STATUS_CHANGE">STATUS_CHANGE</option>
               <option value="KEY_ROTATE">KEY_ROTATE</option>
+              <option value="KEY_EXPORT">KEY_EXPORT</option>
+              <option value="CREDENTIALS_UPDATED">CREDENTIALS_UPDATED</option>
               <option value="CLIENT_REVOKE">CLIENT_REVOKE</option>
             </select>
             <button id="audit-filter-btn" class="btn btn-ghost">Apply</button>
@@ -202,6 +211,11 @@
             </thead>
             <tbody id="audit-tbody"></tbody>
           </table>
+        </div>
+        <div class="pagination-bar">
+          <button id="audit-prev-btn" class="btn btn-ghost btn-sm">Previous</button>
+          <span id="audit-page-label" class="muted mono">Page 1</span>
+          <button id="audit-next-btn" class="btn btn-ghost btn-sm">Next</button>
         </div>
       </section>
     </main>
@@ -265,6 +279,35 @@
           </table>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- UPDATE CREDENTIALS MODAL -->
+  <div id="creds-modal" class="modal-backdrop" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Update Credentials — <span id="creds-modal-client" class="mono"></span></h3>
+        <button class="btn btn-ghost close-modal" data-close="creds-modal">Close</button>
+      </div>
+      <form id="creds-form" class="modal-body">
+        <label>New mTLS Cert SHA-256 (Optional, 64 hex chars)
+          <input name="mtls_cert_sha256" minlength="64" maxlength="64" placeholder="Leave blank to keep existing" />
+        </label>
+        <label>New Agent Ed25519 Public Key (Optional, 64 hex chars)
+          <input name="ed25519_public_key" minlength="64" maxlength="64" placeholder="Leave blank to keep existing" />
+        </label>
+        <label>Expires At (Optional ISO-8601 UTC)
+          <input name="expires_at" placeholder="2027-12-31T23:59:59Z" />
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" name="clear_expires_at" />
+          <span>Clear expiration date</span>
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost close-modal" data-close="creds-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Credentials</button>
+        </div>
+      </form>
     </div>
   </div>
 

@@ -48,6 +48,7 @@ pub struct AgentEventsQuery {
 pub struct AuthorizationsQuery {
     pub client_id: Option<String>,
     pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +56,7 @@ pub struct AuditLogsQuery {
     pub client_id: Option<String>,
     pub event_type: Option<String>,
     pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 pub fn build_router(state: Arc<CoreState>) -> Router {
@@ -826,7 +828,8 @@ async fn list_authorizations(
     verify_admin_token(&state, &headers)?;
     let cid = query.client_id.as_deref().filter(|s| !s.trim().is_empty());
     let limit = query.limit.unwrap_or(100);
-    let items = state.repo.list_authorizations(cid, limit).await?;
+    let offset = query.offset.unwrap_or(0);
+    let items = state.repo.list_authorizations(cid, limit, offset).await?;
     Ok(Json(items))
 }
 
@@ -839,7 +842,11 @@ async fn list_audit_logs(
     let cid = query.client_id.as_deref().filter(|s| !s.trim().is_empty());
     let evt = query.event_type.as_deref().filter(|s| !s.trim().is_empty());
     let limit = query.limit.unwrap_or(100);
-    let items = state.repo.list_audit_logs_filtered(cid, evt, limit).await?;
+    let offset = query.offset.unwrap_or(0);
+    let items = state
+        .repo
+        .list_audit_logs_filtered(cid, evt, limit, offset)
+        .await?;
     Ok(Json(items))
 }
 

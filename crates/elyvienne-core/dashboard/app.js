@@ -3,6 +3,11 @@
   let currentTab = "overview";
   let allClients = [];
   let activeKeysClientId = null;
+  let activeCredsClientId = null;
+  let authOffset = 0;
+  let auditOffset = 0;
+  const PAGE_SIZE = 50;
+  let autoRefreshTimer = null;
 
   const authGate = document.getElementById("auth-gate");
   const appShell = document.getElementById("app-shell");
@@ -81,6 +86,29 @@
       <div class="bar-seg-active" style="width:${(d.successful_decryptions / totalA) * 100}%"></div>
       <div class="bar-seg-revoked" style="width:${(d.failed_authorizations / totalA) * 100}%"></div>
     `;
+
+    try {
+      const resp = await fetch("/api/v1/admin/metrics", {
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      if (resp.ok) {
+        const text = await resp.text();
+        const metrics = {};
+        text.split("\n").forEach((line) => {
+          if (line && !line.startsWith("#")) {
+            const [k, v] = line.split(" ");
+            if (k && v !== undefined) metrics[k] = v;
+          }
+        });
+        document.getElementById("overview-metrics-strip").innerHTML = `
+          <span>Core Allow: <strong class="mono">${esc(metrics.elyvienne_core_auth_allow_total || "0")}</strong></span>
+          <span>Core Deny: <strong class="mono">${esc(metrics.elyvienne_core_auth_deny_total || "0")}</strong></span>
+          <span>Replay Blocked: <strong class="mono">${esc(metrics.elyvienne_core_replay_rejected_total || "0")}</strong></span>
+          <span>Rotations: <strong class="mono">${esc(metrics.elyvienne_core_key_rotations_total || "0")}</strong></span>
+          <span>Revocations: <strong class="mono">${esc(metrics.elyvienne_core_client_revocations_total || "0")}</strong></span>
+        `;
+      }
+    } catch (_) {}
   }
 
   function renderClients(list) {
@@ -113,6 +141,11 @@
             <td>
               <div class="actions-row">
                 <button class="btn btn-ghost btn-sm" data-action="keys" data-id="${esc(c.client_id)}">Keys</button>
+                ${
+                  isRevoked
+                    ? ""
+                    : `<button class="btn btn-ghost btn-sm" data-action="creds" data-id="${esc(c.client_id)}">Credentials</button>`
+                }
                 ${toggleBtn}
                 ${
                   isRevoked
@@ -154,9 +187,12 @@
 
   async function loadAuthorizations() {
     const cid = document.getElementById("auth-filter-client").value.trim();
-    const qs = new URLSearchParams({ limit: "100" });
+    const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(authOffset) });
     if (cid) qs.set("client_id", cid);
     const items = await apiFetch(`/api/v1/authorizations?${qs}`);
+    document.getElementById("auth-page-label").textContent = `Page ${Math.floor(authOffset / PAGE_SIZE) + 1}`;
+    document.getElementById("auth-prev-btn").disabled = authOffset === 0;
+    document.getElementById("auth-next-btn").disabled = items.length < PAGE_SIZE;
     document.getElementById("auth-tbody").innerHTML = items
       .map(
         (a) => `
@@ -177,10 +213,13 @@
   async function loadAuditLogs() {
     const cid = document.getElementById("audit-filter-client").value.trim();
     const evt = document.getElementById("audit-filter-event").value.trim();
-    const qs = new URLSearchParams({ limit: "100" });
+    const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(auditOffset) });
     if (cid) qs.set("client_id", cid);
     if (evt) qs.set("event_type", evt);
     const items = await apiFetch(`/api/v1/audit-logs?${qs}`);
+    document.getElementById("audit-page-label").textContent = `Page ${Math.floor(auditOffset / PAGE_SIZE) + 1}`;
+    document.getElementById("audit-prev-btn").disabled = auditOffset === 0;
+    document.getElementById("audit-next-btn").disabled = items.length < PAGE_SIZE;
     document.getElementById("audit-tbody").innerHTML = items
       .map(
         (l) => `
@@ -240,9 +279,24 @@
   });
 
   document.getElementById("logout-btn").addEventListener("click", () => {
+    if (autoRefreshTimer) {
+      clearInterval(autoRefreshTimer);
+      autoRefreshTimer = null;
+    }
     sessionStorage.removeItem(TOKEN_KEY);
     appShell.hidden = true;
     authGate.hidden = false;
+  });
+
+  document.getElementById("autorefresh-btn").addEventListener("click", (e) => {
+    if (autoRefreshTimer) {
+      clearInterval(autoRefreshTimer);
+      autoRefreshTimer = null;
+      e.target.textContent = "Auto-Refresh: Off";
+    } else {
+      autoRefreshTimer = setInterval(refreshCurrentTab, 10000);
+      e.target.textContent = "Auto-Refresh: 10s";
+    }
   });
 
   document.getElementById("refresh-btn").addEventListener("click", refreshCurrentTab);
@@ -251,8 +305,30 @@
   );
 
   document.getElementById("client-search").addEventListener("input", () => renderClients(allClients));
-  document.getElementById("auth-filter-btn").addEventListener("click", loadAuthorizations);
-  document.getElementById("audit-filter-btn").addEventListener("click", loadAuditLogs);
+  document.getElementById("auth-filter-btn").addEventListener("click", () => {
+    authOffset = 0;
+    loadAuthorizations();
+  });
+  document.getElementById("auth-prev-btn").addEventListener("click", () => {
+    authOffset = Math.max(0, authOffset - PAGE_SIZE);
+    loadAuthorizations();
+  });
+  document.getElementById("auth-next-btn").addEventListener("click", () => {
+    authOffset += PAGE_SIZE;
+    loadAuthorizations();
+  });
+  document.getElementById("audit-filter-btn").addEventListener("click", () => {
+    auditOffset = 0;
+    loadAuditLogs();
+  });
+  document.getElementById("audit-prev-btn").addEventListener("click", () => {
+    auditOffset = Math.max(0, auditOffset - PAGE_SIZE);
+    loadAuditLogs();
+  });
+  document.getElementById("audit-next-btn").addEventListener("click", () => {
+    auditOffset += PAGE_SIZE;
+    loadAuditLogs();
+  });
 
   document.getElementById("open-register-btn").addEventListener("click", () => {
     document.getElementById("register-modal").hidden = false;
@@ -297,6 +373,11 @@
     try {
       if (action === "keys") {
         await openKeysModal(id);
+      } else if (action === "creds") {
+        activeCredsClientId = id;
+        document.getElementById("creds-modal-client").textContent = id;
+        document.getElementById("creds-form").reset();
+        document.getElementById("creds-modal").hidden = false;
       } else if (action === "suspend") {
         await apiFetch(`/api/v1/clients/${encodeURIComponent(id)}/status`, {
           method: "PATCH",
@@ -350,6 +431,32 @@
       showToast(err.message);
     }
   }
+
+  document.getElementById("creds-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!activeCredsClientId) return;
+    const fd = new FormData(e.target);
+    const fp = fd.get("mtls_cert_sha256").trim();
+    const pk = fd.get("ed25519_public_key").trim();
+    const exp = fd.get("expires_at").trim();
+    const clearExp = Boolean(fd.get("clear_expires_at"));
+    try {
+      await apiFetch(`/api/v1/clients/${encodeURIComponent(activeCredsClientId)}/credentials`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          mtls_cert_sha256: fp || null,
+          ed25519_public_key: pk || null,
+          expires_at: exp || null,
+          clear_expires_at: clearExp,
+        }),
+      });
+      document.getElementById("creds-modal").hidden = true;
+      showToast(`Updated credentials for ${activeCredsClientId}`);
+      await loadClients();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
   document.getElementById("rotate-normal-btn").addEventListener("click", () => rotateActiveClient(false));
   document.getElementById("rotate-emergency-btn").addEventListener("click", () => rotateActiveClient(true));

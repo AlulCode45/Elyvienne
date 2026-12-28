@@ -172,6 +172,7 @@ Every `.enc` file consists of a big-endian binary header followed by $N = \max(1
 | `GET /healthz` | Public | Health check |
 | `GET /dashboard` | Public UI (Token Gate) | Embedded Web Administrative Dashboard |
 | `POST /api/v1/agent/authenticate` | mTLS + Ed25519 | Verify Agent identity & client status |
+| `GET /api/v1/agent/events` | mTLS + Ed25519 | Real-time SSE revocation & suspension stream |
 | `POST /api/v1/decrypt/authorize` | mTLS + Ed25519 | Authorize resource & return ephemerally wrapped DEK |
 | `GET /api/v1/admin/overview` | Admin Bearer | Dashboard KPI metrics & counts |
 | `GET /api/v1/admin/metrics` | Admin Bearer | Prometheus metrics (`elyvienne_core_*`) |
@@ -180,7 +181,9 @@ Every `.enc` file consists of a big-endian binary header followed by $N = \max(1
 | `GET /api/v1/clients/{client_id}/keys` | Admin Bearer | List client key versions (metadata only) |
 | `GET /api/v1/clients/{client_id}/status` | Admin Bearer | Query client status & active key version |
 | `PATCH /api/v1/clients/{client_id}/status` | Admin Bearer | Update status (`ACTIVE`, `SUSPENDED`, `EXPIRED`) |
+| `PATCH /api/v1/clients/{client_id}/credentials` | Admin Bearer | Rotate client mTLS fingerprint, Ed25519 key, or expiry |
 | `POST /api/v1/clients/{client_id}/keys/rotate` | Admin Bearer | Rotate client KEK (normal or emergency) |
+| `POST /api/v1/clients/{client_id}/keys/export` | Admin Bearer | Export client KEK hex for CLI encryption |
 | `POST /api/v1/clients/{client_id}/revoke` | Admin Bearer | Permanently revoke client & all keys |
 | `GET /api/v1/authorizations` | Admin Bearer | List decryption authorization decisions |
 | `GET /api/v1/audit-logs` | Admin Bearer | Query security audit logs |
@@ -256,6 +259,10 @@ cargo run -p elyvienne-cli -- verify --input /var/www/elyvienne-enc/index.html.e
 - [x] **Phase 4:** Nginx Integration & TLS 1.3 mTLS End-to-End Verification
 - [x] **Phase 5:** Web Administrative Dashboard (`/dashboard` + Admin Read APIs)
 - [x] **Phase 6:** Production Readiness (Prometheus metrics, graceful shutdown, load & failure-recovery tests, Docker, CI, deployment & security docs)
+- [x] **Phase 7:** Security Hardening (anti file-swap, bounded replay cache, per-client rate limiting, mTLS + Dashboard compatibility)
+- [x] **Phase 8:** Real-Time Revocation Push (SSE stream) & Single-Flight Cache Coalescing
+- [x] **Phase 9:** Client Credential Rotation, SPA Fallback & CLI `reencrypt` / `--core-url`
+- [x] **Phase 10:** Dashboard UX Enhancements (pagination, auto-refresh, live metrics, credentials modal) & PostgreSQL DDL
 
 ---
 

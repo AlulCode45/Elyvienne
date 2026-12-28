@@ -335,4 +335,30 @@ async fn dashboard_overview_clients_keys_authorizations_and_audit_logs_e2e() {
     let logs: Vec<AuditLogItem> = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(logs.len(), 1);
     assert_eq!(logs[0].client_id.as_deref(), Some("client_alpha"));
+
+    // 6. Verify pagination (limit + offset) on /api/v1/audit-logs
+    let (st, _, bytes_p1) = send(
+        &app,
+        "GET",
+        "/api/v1/audit-logs?limit=2&offset=0",
+        None,
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let page1: Vec<AuditLogItem> = serde_json::from_slice(&bytes_p1).unwrap();
+    assert_eq!(page1.len(), 2);
+
+    let (st, _, bytes_p2) = send(
+        &app,
+        "GET",
+        "/api/v1/audit-logs?limit=2&offset=2",
+        None,
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let page2: Vec<AuditLogItem> = serde_json::from_slice(&bytes_p2).unwrap();
+    assert!(!page2.is_empty());
+    assert_ne!(page1[0].id, page2[0].id);
 }

@@ -47,3 +47,6 @@ openssl x509 -in agent.crt -outform DER | shasum -a 256 | awk '{print $1}'
 - **Prometheus Monitoring:**
   - Agent metrics: `GET http://127.0.0.1:8080/metrics`
   - Core metrics: `GET https://<core>:8443/api/v1/admin/metrics` (Bearer token required)
+- **Client Credential Rotation:** Rotate an Agent's mTLS certificate fingerprint or Ed25519 public key without downtime via `PATCH /api/v1/clients/{client_id}/credentials` (or the Dashboard `Credentials` modal).
+- **Re-encrypting Assets After Key Rotation:** Use `elyvienne reencrypt --input ./enc-v1 --output ./enc-v2 --old-kek-hex <OLD> --new-kek-hex <NEW> --new-key-version 2` to migrate `.enc` files in memory without writing plaintext to disk.
+- **PostgreSQL HA Schema:** See [crates/elyvienne-core/migrations_pg/0001_initial.sql](../crates/elyvienne-core/migrations_pg/0001_initial.sql) for PostgreSQL table definitions.
