@@ -17,7 +17,7 @@
 - **CLI User Guide:** [docs/CLI_GUIDE.md](./docs/CLI_GUIDE.md)
 - **Production Deployment Guide:** [deploy/DEPLOYMENT.md](./deploy/DEPLOYMENT.md)
 - **Security Policy:** [SECURITY.md](./SECURITY.md)
-- **Changelog & v2.0 Roadmap:** [CHANGELOG.md](./CHANGELOG.md), [docs/ROADMAP_V2.md](./docs/ROADMAP_V2.md), [CONTRIBUTING.md](./CONTRIBUTING.md)
+- **Changelog & v2.0 Roadmap:** [CHANGELOG.md](./CHANGELOG.md), [docs/ROADMAP_V2.md](./docs/ROADMAP_V2.md), [PRD_V2.md](./PRD_V2.md), [TECH_SPEC_V2.md](./TECH_SPEC_V2.md), [CONTRIBUTING.md](./CONTRIBUTING.md)
 
 ---
 
