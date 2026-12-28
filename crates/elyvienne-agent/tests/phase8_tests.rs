@@ -115,6 +115,7 @@ async fn single_flight_coalesces_concurrent_cold_cache_requests() {
         auth_cache: AuthCache::new(64, 30),
         metrics: AgentMetrics::default(),
         inflight: SingleFlight::default(),
+        spa_fallback: false,
     });
     let agent_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agent_addr = agent_listener.local_addr().unwrap();
@@ -188,6 +189,7 @@ async fn sse_revocation_push_invalidates_agent_cache_immediately() {
         auth_cache: AuthCache::new(64, 60),
         metrics: AgentMetrics::default(),
         inflight: SingleFlight::default(),
+        spa_fallback: false,
     });
     let sse_handle = spawn_revocation_listener(agent_state.clone());
 

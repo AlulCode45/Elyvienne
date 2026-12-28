@@ -142,6 +142,7 @@ fn build_agent_app(core: &LiveCore, storage_root: &Path, cache_ttl_secs: i64) ->
         auth_cache: AuthCache::new(64, cache_ttl_secs),
         metrics: AgentMetrics::default(),
         inflight: SingleFlight::default(),
+        spa_fallback: false,
     });
     build_agent_router(state)
 }
@@ -454,4 +455,49 @@ async fn agent_rejects_swapped_enc_file() {
     let body_str = String::from_utf8_lossy(&body);
     assert!(body_str.contains("RESOURCE_ID_MISMATCH"));
     assert!(!body_str.contains("admin-only-secret"));
+}
+
+#[tokio::test]
+async fn agent_spa_fallback_serves_index_for_extensionless_routes() {
+    let core = start_live_core().await;
+    let tmp = TempDir::new().unwrap();
+    let spa_html = b"<!doctype html><html><body>SPA Root</body></html>";
+    write_encrypted_asset(
+        &core,
+        tmp.path(),
+        "index.html.enc",
+        "/index.html",
+        "text/html",
+        spa_html,
+    )
+    .await;
+
+    let agent_signer = SigningKeyPair::from_bytes(*core.agent_signer.secret_bytes());
+    let core_client = CoreClient::new(
+        core.base_url.clone(),
+        CLIENT_ID.to_string(),
+        agent_signer,
+        core.core_pub,
+        Duration::from_secs(2),
+        None,
+    )
+    .unwrap();
+    let agent = build_agent_router(Arc::new(AgentState {
+        client_id: CLIENT_ID.to_string(),
+        storage_root: tmp.path().to_path_buf(),
+        core_client,
+        auth_cache: AuthCache::new(16, 15),
+        metrics: AgentMetrics::default(),
+        inflight: SingleFlight::default(),
+        spa_fallback: true,
+    }));
+
+    // Extensionless SPA route -> falls back to /index.html.enc
+    let (st1, _, b1) = send_agent(&agent, Method::GET, "/dashboard/users/42", None).await;
+    assert_eq!(st1, StatusCode::OK);
+    assert_eq!(b1, spa_html);
+
+    // Missing file with extension -> still 404
+    let (st2, _, _) = send_agent(&agent, Method::GET, "/missing-bundle.js", None).await;
+    assert_eq!(st2, StatusCode::NOT_FOUND);
 }

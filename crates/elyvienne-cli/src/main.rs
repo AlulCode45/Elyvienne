@@ -1,9 +1,10 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
+use elyvienne_common::api::{KeyExportRequest, KeyExportResponse};
 use elyvienne_common::domain::{Algorithm, KeyVersion};
 use elyvienne_crypto::{
     ClientKek, DEFAULT_CHUNK_SIZE, EncHeader, EncryptParams, InMemoryDecryptor, MasterKey,
-    SigningKeyPair, encrypt_reader,
+    SigningKeyPair, encrypt_bytes, encrypt_reader,
 };
 use serde_json::json;
 use std::fs::{self, File};
@@ -59,9 +60,13 @@ enum Commands {
         #[arg(long)]
         client_id: String,
         #[arg(long)]
-        kek_hex: String,
-        #[arg(long, default_value_t = 1)]
-        key_version: KeyVersion,
+        kek_hex: Option<String>,
+        #[arg(long)]
+        core_url: Option<String>,
+        #[arg(long)]
+        admin_token: Option<String>,
+        #[arg(long)]
+        key_version: Option<KeyVersion>,
         #[arg(long)]
         resource_id: Option<String>,
         #[arg(long)]
@@ -70,6 +75,23 @@ enum Commands {
         algorithm: CliAlgorithm,
         #[arg(long, default_value_t = DEFAULT_CHUNK_SIZE)]
         chunk_size: u32,
+    },
+    /// Re-encrypt .enc file(s) in memory from an old KEK to a new KEK/key_version
+    Reencrypt {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long)]
+        old_kek_hex: String,
+        #[arg(long)]
+        new_kek_hex: String,
+        #[arg(long)]
+        new_key_version: KeyVersion,
+        #[arg(long, value_enum)]
+        algorithm: Option<CliAlgorithm>,
+        #[arg(long)]
+        chunk_size: Option<u32>,
     },
     /// Inspect an .enc file header without decrypting
     Inspect {
@@ -112,13 +134,29 @@ fn main() -> Result<()> {
             output,
             client_id,
             kek_hex,
+            core_url,
+            admin_token,
             key_version,
             resource_id,
             content_type,
             algorithm,
             chunk_size,
         } => {
-            let kek = ClientKek::from_hex(&kek_hex).context("invalid --kek-hex")?;
+            let (resolved_kek_hex, resolved_version) = match kek_hex {
+                Some(h) => (h, key_version.unwrap_or(1)),
+                None => {
+                    let url = core_url.context(
+                        "either --kek-hex or both --core-url and --admin-token must be provided",
+                    )?;
+                    let tok = admin_token.context(
+                        "either --kek-hex or both --core-url and --admin-token must be provided",
+                    )?;
+                    let exported = fetch_kek_from_core(&url, &tok, &client_id, key_version)?;
+                    (exported.kek_hex, exported.key_version)
+                }
+            };
+
+            let kek = ClientKek::from_hex(&resolved_kek_hex).context("invalid KEK hex")?;
             let algo: Algorithm = algorithm.into();
 
             if input.is_file() {
@@ -138,7 +176,7 @@ fn main() -> Result<()> {
                         client_id,
                         resource_id: res_id,
                         content_type: ct,
-                        key_version,
+                        key_version: resolved_version,
                         algorithm: algo,
                         chunk_size,
                     },
@@ -156,12 +194,60 @@ fn main() -> Result<()> {
                     &output,
                     &kek,
                     &client_id,
-                    key_version,
+                    resolved_version,
                     algo,
                     chunk_size,
                 )?;
                 println!(
                     "Encrypted {count} file(s) from {} -> {}",
+                    input.display(),
+                    output.display()
+                );
+            } else {
+                bail!("input path does not exist: {}", input.display());
+            }
+        }
+        Commands::Reencrypt {
+            input,
+            output,
+            old_kek_hex,
+            new_kek_hex,
+            new_key_version,
+            algorithm,
+            chunk_size,
+        } => {
+            let old_kek = ClientKek::from_hex(&old_kek_hex).context("invalid --old-kek-hex")?;
+            let new_kek = ClientKek::from_hex(&new_kek_hex).context("invalid --new-kek-hex")?;
+            let algo_override: Option<Algorithm> = algorithm.map(Into::into);
+
+            if input.is_file() {
+                reencrypt_single_file(
+                    &input,
+                    &output,
+                    &old_kek,
+                    &new_kek,
+                    new_key_version,
+                    algo_override,
+                    chunk_size,
+                )?;
+                println!(
+                    "Re-encrypted {} -> {} (key_version={new_key_version})",
+                    input.display(),
+                    output.display()
+                );
+            } else if input.is_dir() {
+                let count = reencrypt_directory(
+                    &input,
+                    &input,
+                    &output,
+                    &old_kek,
+                    &new_kek,
+                    new_key_version,
+                    algo_override,
+                    chunk_size,
+                )?;
+                println!(
+                    "Re-encrypted {count} file(s) from {} -> {} (key_version={new_key_version})",
                     input.display(),
                     output.display()
                 );
@@ -213,6 +299,40 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+fn fetch_kek_from_core(
+    core_url: &str,
+    admin_token: &str,
+    client_id: &str,
+    key_version: Option<KeyVersion>,
+) -> Result<KeyExportResponse> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async move {
+        let endpoint = format!(
+            "{}/api/v1/clients/{client_id}/keys/export",
+            core_url.trim_end_matches('/')
+        );
+        let resp = reqwest::Client::new()
+            .post(&endpoint)
+            .bearer_auth(admin_token)
+            .json(&KeyExportRequest { key_version })
+            .send()
+            .await
+            .context("failed to contact Elyvienne Core for KEK export")?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            bail!("Core returned HTTP {status} during KEK export: {body}");
+        }
+
+        resp.json::<KeyExportResponse>()
+            .await
+            .context("invalid KEK export JSON from Core")
+    })
 }
 
 fn detect_mime(path: &Path) -> String {
@@ -296,6 +416,81 @@ fn encrypt_directory(
                 chunk_size,
             };
             encrypt_single_file(&path, &dst_path, kek, params)?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn reencrypt_single_file(
+    src: &Path,
+    dst: &Path,
+    old_kek: &ClientKek,
+    new_kek: &ClientKek,
+    new_key_version: KeyVersion,
+    algo_override: Option<Algorithm>,
+    chunk_size_override: Option<u32>,
+) -> Result<()> {
+    let mut reader = BufReader::new(File::open(src)?);
+    let (header, raw) = EncHeader::decode(&mut reader)?;
+    let dek = old_kek.unwrap_dek(&header.wrapped_dek)?;
+    let params = EncryptParams {
+        client_id: header.client_id.clone(),
+        resource_id: header.resource_id.clone(),
+        content_type: header.content_type.clone(),
+        key_version: new_key_version,
+        algorithm: algo_override.unwrap_or(header.algorithm),
+        chunk_size: chunk_size_override.unwrap_or(header.chunk_size),
+    };
+    let decryptor = InMemoryDecryptor::new(header, &raw, dek);
+    let plaintext = decryptor.decrypt_all_from_reader(&mut reader)?;
+
+    let (_new_hdr, enc_bytes) = encrypt_bytes(&plaintext, new_kek, &params)?;
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(dst, enc_bytes)?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reencrypt_directory(
+    root: &Path,
+    current: &Path,
+    out_root: &Path,
+    old_kek: &ClientKek,
+    new_kek: &ClientKek,
+    new_key_version: KeyVersion,
+    algo_override: Option<Algorithm>,
+    chunk_size_override: Option<u32>,
+) -> Result<usize> {
+    let mut count = 0;
+    for entry in fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            count += reencrypt_directory(
+                root,
+                &path,
+                out_root,
+                old_kek,
+                new_kek,
+                new_key_version,
+                algo_override,
+                chunk_size_override,
+            )?;
+        } else if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("enc") {
+            let rel = path.strip_prefix(root)?;
+            let dst_path = out_root.join(rel);
+            reencrypt_single_file(
+                &path,
+                &dst_path,
+                old_kek,
+                new_kek,
+                new_key_version,
+                algo_override,
+                chunk_size_override,
+            )?;
             count += 1;
         }
     }

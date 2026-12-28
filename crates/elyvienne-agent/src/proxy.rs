@@ -47,6 +47,7 @@ pub struct AgentState {
     pub auth_cache: AuthCache,
     pub metrics: AgentMetrics,
     pub inflight: SingleFlight,
+    pub spa_fallback: bool,
 }
 
 pub fn build_agent_router(state: Arc<AgentState>) -> Router {
@@ -91,6 +92,18 @@ async fn handle_protected_request(
 
     let (enc_path, normalized_id) = match resolve_enc_path(&state.storage_root, &req_path) {
         Ok(v) => v,
+        Err(AgentError::NotFound) if state.spa_fallback && is_extensionless_route(&req_path) => {
+            match resolve_enc_path(&state.storage_root, "/index.html") {
+                Ok(v) => v,
+                Err(e) => {
+                    state
+                        .metrics
+                        .fail_closed_total
+                        .fetch_add(1, Ordering::Relaxed);
+                    return Err(e);
+                }
+            }
+        }
         Err(e) => {
             state
                 .metrics
@@ -306,6 +319,12 @@ async fn handle_protected_request(
     *resp.status_mut() = StatusCode::OK;
     insert_common_headers(resp.headers_mut(), &content_type, plaintext_size);
     Ok(resp)
+}
+
+fn is_extensionless_route(req_path: &str) -> bool {
+    let trimmed = req_path.split('?').next().unwrap_or(req_path);
+    let last_seg = trimmed.rsplit('/').next().unwrap_or("");
+    !last_seg.contains('.')
 }
 
 fn insert_common_headers(headers: &mut HeaderMap, content_type: &str, content_length: u64) {

@@ -55,6 +55,9 @@ async fn main() -> Result<()> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(15);
+    let spa_fallback = env::var("ELYVIENNE_SPA_FALLBACK")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
 
     let ca_cert_path = env::var("ELYVIENNE_TLS_CA_CERT").ok().map(PathBuf::from);
     let client_id_pem_path = env::var("ELYVIENNE_TLS_CLIENT_IDENTITY_PEM")
@@ -85,6 +88,7 @@ async fn main() -> Result<()> {
         auth_cache: AuthCache::new(cache_capacity, cache_ttl_secs),
         metrics: AgentMetrics::default(),
         inflight: SingleFlight::default(),
+        spa_fallback,
     });
 
     let _sse_handle = spawn_revocation_listener(state.clone());

@@ -648,7 +648,9 @@ dependencies = [
  "elyvienne-crypto",
  "hex",
  "mime_guess",
+ "reqwest",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -669,6 +671,7 @@ dependencies = [
  "chrono",
  "elyvienne-common",
  "elyvienne-crypto",
+ "futures-util",
  "hex",
  "http-body-util",
  "hyper",

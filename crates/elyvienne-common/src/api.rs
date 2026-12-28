@@ -112,6 +112,18 @@ pub struct UpdateClientStatusRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpdateClientCredentialsRequest {
+    #[serde(default)]
+    pub mtls_cert_sha256: Option<String>,
+    #[serde(default)]
+    pub ed25519_public_key: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub clear_expires_at: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DashboardOverviewResponse {
     pub total_clients: i64,
     pub active_clients: i64,

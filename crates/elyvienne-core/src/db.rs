@@ -336,6 +336,75 @@ impl CoreRepository {
         self.get_client(client_id).await
     }
 
+    pub async fn update_client_credentials(
+        &self,
+        client_id: &str,
+        mtls_cert_sha256: Option<&str>,
+        ed25519_public_key: Option<&str>,
+        expires_at: Option<&str>,
+        clear_expires_at: bool,
+    ) -> Result<ClientSummary, CoreError> {
+        let current = self.get_client(client_id).await?;
+        if current.status == ClientStatus::Revoked {
+            return Err(CoreError::conflict(
+                "CLIENT_PERMANENTLY_REVOKED",
+                "cannot update credentials of a revoked client",
+            ));
+        }
+
+        let new_fp = mtls_cert_sha256.unwrap_or(&current.mtls_cert_sha256);
+        let new_pub = ed25519_public_key.unwrap_or(&current.ed25519_public_key);
+        let new_exp = if clear_expires_at {
+            None
+        } else {
+            expires_at.or(current.expires_at.as_deref())
+        };
+
+        if let Some(fp) = mtls_cert_sha256 {
+            let existing: Option<(String,)> = sqlx::query_as(
+                "SELECT client_id FROM clients WHERE mtls_cert_sha256 = ? AND client_id != ?",
+            )
+            .bind(fp)
+            .bind(client_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            if existing.is_some() {
+                return Err(CoreError::conflict(
+                    "DUPLICATE_CERT_FINGERPRINT",
+                    "mTLS certificate fingerprint is already registered",
+                ));
+            }
+        }
+
+        let now = now_rfc3339();
+        sqlx::query(
+            "UPDATE clients
+             SET mtls_cert_sha256 = ?, ed25519_public_key = ?, expires_at = ?, updated_at = ?
+             WHERE client_id = ?",
+        )
+        .bind(new_fp)
+        .bind(new_pub)
+        .bind(new_exp)
+        .bind(&now)
+        .bind(client_id)
+        .execute(&self.pool)
+        .await?;
+
+        let updated = self.get_client(client_id).await?;
+        let active_key_version = self.get_active_key_version(client_id).await?;
+
+        Ok(ClientSummary {
+            client_id: updated.client_id,
+            name: updated.name,
+            status: updated.status,
+            active_key_version,
+            mtls_cert_sha256: updated.mtls_cert_sha256,
+            expires_at: updated.expires_at,
+            created_at: updated.created_at,
+            updated_at: updated.updated_at,
+        })
+    }
+
     pub async fn rotate_client_key(
         &self,
         client_id: &str,

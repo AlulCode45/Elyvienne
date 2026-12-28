@@ -18,7 +18,7 @@ use elyvienne_common::api::{
     CreateClientResponse, DashboardOverviewResponse, DecryptAuthorizeRequest,
     DecryptAuthorizeResponse, KeyExportRequest, KeyExportResponse, KeyRotateRequest,
     KeyRotateResponse, RevocationEvent, RevokeClientRequest, RevokeClientResponse,
-    UpdateClientStatusRequest,
+    UpdateClientCredentialsRequest, UpdateClientStatusRequest,
 };
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_crypto::{
@@ -74,6 +74,10 @@ pub fn build_router(state: Arc<CoreState>) -> Router {
         .route(
             "/api/v1/clients/{client_id}/status",
             patch(update_client_status),
+        )
+        .route(
+            "/api/v1/clients/{client_id}/credentials",
+            patch(update_client_credentials),
         )
         .route(
             "/api/v1/clients/{client_id}/keys/rotate",
@@ -567,6 +571,75 @@ async fn update_client_status(
         active_key_version,
         updated_at: updated.updated_at,
     }))
+}
+
+async fn update_client_credentials(
+    State(state): State<Arc<CoreState>>,
+    headers: HeaderMap,
+    Path(client_id): Path<String>,
+    Json(req): Json<UpdateClientCredentialsRequest>,
+) -> Result<Json<ClientSummary>, CoreError> {
+    verify_admin_token(&state, &headers)?;
+
+    let norm_fp = match req.mtls_cert_sha256.as_deref() {
+        Some(raw) => {
+            let fp = raw.trim().to_ascii_lowercase();
+            if fp.len() != 64 || hex::decode(&fp).is_err() {
+                return Err(CoreError::bad_request(
+                    "INVALID_REQUEST",
+                    "mtls_cert_sha256 must be 64 hex chars",
+                ));
+            }
+            Some(fp)
+        }
+        None => None,
+    };
+
+    let norm_pub = match req.ed25519_public_key.as_deref() {
+        Some(raw) => {
+            let pk = raw.trim().to_ascii_lowercase();
+            let decoded = hex::decode(&pk).map_err(|_| {
+                CoreError::bad_request("INVALID_REQUEST", "ed25519_public_key must be hex")
+            })?;
+            if decoded.len() != 32 {
+                return Err(CoreError::bad_request(
+                    "INVALID_REQUEST",
+                    "ed25519_public_key must be 32 bytes (64 hex chars)",
+                ));
+            }
+            Some(pk)
+        }
+        None => None,
+    };
+
+    let summary = state
+        .repo
+        .update_client_credentials(
+            &client_id,
+            norm_fp.as_deref(),
+            norm_pub.as_deref(),
+            req.expires_at.as_deref(),
+            req.clear_expires_at,
+        )
+        .await?;
+
+    state
+        .repo
+        .record_audit_log(
+            "CREDENTIALS_UPDATED",
+            Some(&summary.client_id),
+            None,
+            "admin",
+            "SUCCESS",
+            &json!({
+                "updated_mtls_cert": norm_fp.is_some(),
+                "updated_ed25519_key": norm_pub.is_some(),
+                "updated_expires_at": req.expires_at.is_some() || req.clear_expires_at,
+            }),
+        )
+        .await?;
+
+    Ok(Json(summary))
 }
 
 async fn rotate_client_key(

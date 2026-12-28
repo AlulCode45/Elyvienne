@@ -7,7 +7,7 @@ use elyvienne_common::api::{
     ApiErrorEnvelope, AuthenticateRequest, AuthenticateResponse, ClientStatusResponse,
     CreateClientRequest, CreateClientResponse, DecryptAuthorizeRequest, DecryptAuthorizeResponse,
     KeyExportRequest, KeyExportResponse, KeyRotateRequest, KeyRotateResponse, RevokeClientRequest,
-    RevokeClientResponse, UpdateClientStatusRequest,
+    RevokeClientResponse, UpdateClientCredentialsRequest, UpdateClientStatusRequest,
 };
 use elyvienne_common::domain::{Algorithm, ClientStatus, KeyStatus};
 use elyvienne_core::db::CoreRepository;
@@ -708,4 +708,59 @@ async fn replay_cache_capacity_and_rate_limiter_tests() {
     assert_eq!(st3, StatusCode::TOO_MANY_REQUESTS);
     let err: ApiErrorEnvelope = serde_json::from_slice(&bytes3).unwrap();
     assert_eq!(err.error.code, "RATE_LIMIT_EXCEEDED");
+}
+
+#[tokio::test]
+async fn client_credential_rotation_test() {
+    let h = setup_harness(false).await;
+    let old_signer = SigningKeyPair::generate();
+    register_client(&h, "client_cred", &old_signer).await;
+
+    let new_signer = SigningKeyPair::generate();
+    let new_fp = "9999999999999999999999999999999999999999999999999999999999999999";
+
+    let (status, _) = send_json(
+        &h.app,
+        "PATCH",
+        "/api/v1/clients/client_cred/credentials",
+        Some(
+            serde_json::to_value(UpdateClientCredentialsRequest {
+                mtls_cert_sha256: Some(new_fp.to_string()),
+                ed25519_public_key: Some(hex::encode(new_signer.public_key_bytes())),
+                expires_at: None,
+                clear_expires_at: false,
+            })
+            .unwrap(),
+        ),
+        Some(ADMIN_TOKEN),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Old signer must be rejected
+    let old_req = build_auth_request("client_cred", &old_signer, 0);
+    let (st_old, _) = send_json(
+        &h.app,
+        "POST",
+        "/api/v1/agent/authenticate",
+        Some(serde_json::to_value(old_req).unwrap()),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_old, StatusCode::UNAUTHORIZED);
+
+    // New signer must succeed
+    let new_req = build_auth_request("client_cred", &new_signer, 0);
+    let (st_new, _) = send_json(
+        &h.app,
+        "POST",
+        "/api/v1/agent/authenticate",
+        Some(serde_json::to_value(new_req).unwrap()),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_new, StatusCode::OK);
 }

@@ -222,6 +222,7 @@ async fn concurrent_load_100_requests_and_metrics_test() {
         auth_cache: AuthCache::new(64, 30),
         metrics: AgentMetrics::default(),
         inflight: SingleFlight::default(),
+        spa_fallback: false,
     });
     let agent_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agent_addr = agent_listener.local_addr().unwrap();
@@ -350,6 +351,7 @@ async fn core_outage_and_persistent_sqlite_recovery_test() {
         auth_cache: AuthCache::new(16, 0),
         metrics: AgentMetrics::default(),
         inflight: SingleFlight::default(),
+        spa_fallback: false,
     });
     let agent_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agent_addr = agent_listener.local_addr().unwrap();
@@ -446,6 +448,7 @@ async fn concurrent_zero_downtime_rotation_and_revocation_test() {
         auth_cache: AuthCache::new(64, 0),
         metrics: AgentMetrics::default(),
         inflight: SingleFlight::default(),
+        spa_fallback: false,
     });
     let agent_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agent_addr = agent_listener.local_addr().unwrap();
