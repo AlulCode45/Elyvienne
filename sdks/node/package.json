@@ -1,0 +1,23 @@
+{
+  "name": "@elyvienne/node",
+  "version": "2.0.0-alpha.1",
+  "description": "Node.js / TypeScript SDK, in-memory ESM loader, and Express/Next.js middleware for Elyvienne",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    },
+    "./middleware": {
+      "types": "./index.d.ts",
+      "import": "./src/middleware.mjs"
+    },
+    "./register": "./src/register.mjs"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.6.0"
+  }
+}
