@@ -742,6 +742,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "elyvienne-ffi"
+version = "1.0.0"
+dependencies = [
+ "axum",
+ "elyvienne-agent",
+ "elyvienne-common",
+ "elyvienne-core",
+ "elyvienne-crypto",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

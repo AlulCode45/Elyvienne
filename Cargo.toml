@@ -6,6 +6,7 @@ members = [
     "crates/elyvienne-cli",
     "crates/elyvienne-core",
     "crates/elyvienne-agent",
+    "crates/elyvienne-ffi",
 ]
 
 [workspace.package]
