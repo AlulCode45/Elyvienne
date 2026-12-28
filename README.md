@@ -1,3 +1,11 @@
+<p align="center">
+  <img src="./docs/assets/elyvienne-logo.svg" alt="Elyvienne Logo" width="540" />
+</p>
+
+<p align="center">
+  🌐 <strong>English</strong> · <a href="./README.id.md">Bahasa Indonesia</a> · <a href="./README.zh-CN.md">简体中文</a>
+</p>
+
 # Elyvienne
 
 > **Nothing Revealed Without Authorization.**
@@ -159,40 +167,49 @@ Every `.enc` file consists of a big-endian binary header followed by $N = \max(1
 
 ---
 
-## 7. Workspace Structure
+## 7. Workspace & SDK Structure
 
-| Crate | Role |
+| Component | Role |
 |---|---|
-| [`crates/elyvienne-common`](./crates/elyvienne-common) | Shared domain enums (`ClientStatus`, `KeyStatus`, `Algorithm`) and API v1 DTOs |
+| [`crates/elyvienne-common`](./crates/elyvienne-common) | Shared domain enums (`ClientStatus`, `KeyStatus`, `Algorithm`, `AdminRole`) and API v1/v2 DTOs |
 | [`crates/elyvienne-crypto`](./crates/elyvienne-crypto) | `ELVN` v1 encoder/decoder, envelope wrapping, chunked AEAD engine, range decryptor, canonical signing |
-| [`crates/elyvienne-cli`](./crates/elyvienne-cli) | CLI utility (`keygen`, `encrypt`, `inspect`, `verify`) |
-| [`crates/elyvienne-core`](./crates/elyvienne-core) | Centralized Core server (`axum`, `sqlx` SQLite, `rustls` TLS 1.3 mTLS, replay cache, audit logs) |
-| [`crates/elyvienne-agent`](./crates/elyvienne-agent) | Edge reverse-proxy gateway (`axum`, `reqwest` mTLS, bounded LRU cache, streaming & `Range` support) |
+| [`crates/elyvienne-cli`](./crates/elyvienne-cli) | CLI utility (`keygen`, `encrypt`, `reencrypt`, `inspect`, `verify`, `--zip`) |
+| [`crates/elyvienne-core`](./crates/elyvienne-core) | Centralized Core server (`axum`, `sqlx` SQLite/PostgreSQL, `rustls` TLS 1.3 mTLS, RBAC, Vault Transit KMS, Redis Pub/Sub) |
+| [`crates/elyvienne-agent`](./crates/elyvienne-agent) | Edge reverse-proxy gateway (`axum`, `reqwest` mTLS, bounded LRU cache, SSE revocation, `Range` support) |
+| [`crates/elyvienne-ffi`](./crates/elyvienne-ffi) | C-ABI shared library (`libelyvienne_ffi`) + `include/elyvienne.h` for cross-language native bindings |
+| [`crates/elyvienne-fuse`](./crates/elyvienne-fuse) | Read-only virtual filesystem (`--features linux-fuse`) for transparent on-demand decryption |
+| [`sdks/python`](./sdks/python) | Python SDK (`ctypes` FFI, `sys.meta_path` import hook, FastAPI/Starlette ASGI & Django/Flask WSGI) |
+| [`sdks/node`](./sdks/node) | Zero-dependency Node.js ESM SDK (`module.register` loader, Express/Connect/Next.js middleware) |
+| [`sdks/php`](./sdks/php) | PHP 8.2+ SDK (`ext-ffi`, `elyvienne://` stream wrapper, Laravel middleware & service provider) |
+| [`sdks/go`](./sdks/go) | Pure Go SDK (zero CGO `ELVN` v1 + `net/http` / Gin middleware) |
 
 ---
 
-## 8. API v1 Reference (Elyvienne Core)
+## 8. API Reference (Elyvienne Core)
 
-| Method & Path | Auth | Purpose |
+| Method & Path | Auth / RBAC | Purpose |
 |---|---|---|
 | `GET /healthz` | Public | Health check |
 | `GET /dashboard` | Public UI (Token Gate) | Embedded Web Administrative Dashboard |
 | `POST /api/v1/agent/authenticate` | mTLS + Ed25519 | Verify Agent identity & client status |
 | `GET /api/v1/agent/events` | mTLS + Ed25519 | Real-time SSE revocation & suspension stream |
 | `POST /api/v1/decrypt/authorize` | mTLS + Ed25519 | Authorize resource & return ephemerally wrapped DEK |
-| `GET /api/v1/admin/overview` | Admin Bearer | Dashboard KPI metrics & counts |
-| `GET /api/v1/admin/metrics` | Admin Bearer | Prometheus metrics (`elyvienne_core_*`) |
-| `GET /api/v1/clients` | Admin Bearer | List all registered clients |
-| `POST /api/v1/clients` | Admin Bearer | Register client & provision KEK v1 |
-| `GET /api/v1/clients/{client_id}/keys` | Admin Bearer | List client key versions (metadata only) |
-| `GET /api/v1/clients/{client_id}/status` | Admin Bearer | Query client status & active key version |
-| `PATCH /api/v1/clients/{client_id}/status` | Admin Bearer | Update status (`ACTIVE`, `SUSPENDED`, `EXPIRED`) |
-| `PATCH /api/v1/clients/{client_id}/credentials` | Admin Bearer | Rotate client mTLS fingerprint, Ed25519 key, or expiry |
-| `POST /api/v1/clients/{client_id}/keys/rotate` | Admin Bearer | Rotate client KEK (normal or emergency) |
-| `POST /api/v1/clients/{client_id}/keys/export` | Admin Bearer | Export client KEK hex for CLI encryption |
-| `POST /api/v1/clients/{client_id}/revoke` | Admin Bearer | Permanently revoke client & all keys |
-| `GET /api/v1/authorizations` | Admin Bearer | List decryption authorization decisions |
-| `GET /api/v1/audit-logs` | Admin Bearer | Query security audit logs |
+| `GET /api/v1/admin/overview` | `VIEWER` | Dashboard KPI metrics & counts |
+| `GET /api/v1/admin/metrics` | `VIEWER` | Prometheus metrics (`elyvienne_core_*`) |
+| `GET /api/v1/clients` | `VIEWER` | List all registered clients |
+| `POST /api/v1/clients` | `OPERATOR` | Register client & provision KEK v1 |
+| `GET /api/v1/clients/{client_id}/keys` | `VIEWER` | List client key versions (metadata only) |
+| `GET /api/v1/clients/{client_id}/status` | `VIEWER` | Query client status & active key version |
+| `PATCH /api/v1/clients/{client_id}/status` | `OPERATOR` (`SECURITY_ADMIN` for `REVOKED`) | Update status (`ACTIVE`, `SUSPENDED`, `EXPIRED`) |
+| `PATCH /api/v1/clients/{client_id}/credentials` | `OPERATOR` | Rotate client mTLS fingerprint, Ed25519 key, or expiry |
+| `POST /api/v1/clients/{client_id}/keys/rotate` | `OPERATOR` | Rotate client KEK (normal or emergency) |
+| `POST /api/v1/clients/{client_id}/keys/export` | `SECURITY_ADMIN` | Export client KEK hex for CLI encryption |
+| `POST /api/v1/clients/{client_id}/revoke` | `SECURITY_ADMIN` | Permanently revoke client & all keys |
+| `GET /api/v1/authorizations` | `VIEWER` | List decryption authorization decisions |
+| `GET /api/v1/audit-logs` | `VIEWER` | Query security audit logs |
+| `GET /api/v1/admin/users` | `SECURITY_ADMIN` | List RBAC admin users |
+| `POST /api/v1/admin/users` | `SECURITY_ADMIN` | Provision RBAC admin user & API token |
+| `POST /api/v1/admin/users/{user_id}/deactivate` | `SECURITY_ADMIN` | Deactivate an RBAC admin user |
 
 ---
 
@@ -276,6 +293,11 @@ cargo run -p elyvienne-cli -- verify --input /var/www/elyvienne-enc/index.html.e
 - [x] **Phase 8:** Real-Time Revocation Push (SSE stream) & Single-Flight Cache Coalescing
 - [x] **Phase 9:** Client Credential Rotation, SPA Fallback & CLI `reencrypt` / `--core-url`
 - [x] **Phase 10:** Dashboard UX Enhancements (pagination, auto-refresh, live metrics, credentials modal) & PostgreSQL DDL
+- [x] **v2.0 Phase 1:** `elyvienne-ffi` C-ABI Engine (`libelyvienne_ffi` + `elyvienne.h`)
+- [x] **v2.0 Phase 2:** Python SDK (`sys.meta_path`, ASGI/WSGI) & Node.js SDK (ESM loader, Express/Next.js)
+- [x] **v2.0 Phase 3:** PHP SDK (`ext-ffi`, `elyvienne://`, Laravel) & Pure Go SDK (`ELVN` v1 + `net/http` / Gin)
+- [x] **v2.0 Phase 4:** `elyvienne-fuse` Read-Only Virtual Filesystem (`--features linux-fuse`)
+- [x] **v2.0 Phase 5:** Enterprise Core v2.0 (Multi-Admin RBAC, Vault Transit KMS, Redis Pub/Sub Bus)
 
 ---
 

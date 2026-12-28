@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Elyvienne Icon">
+  <defs>
+    <linearGradient id="iconBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120" />
+      <stop offset="100%" stop-color="#111827" />
+    </linearGradient>
+    <linearGradient id="iconAccent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#818CF8" />
+      <stop offset="100%" stop-color="#C084FC" />
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="124" height="124" rx="28" fill="url(#iconBg)" stroke="url(#iconAccent)" stroke-width="2.5" />
+  <polygon points="64,18 104,41 104,87 64,110 24,87 24,41"
+           fill="#38BDF8" fill-opacity="0.12" stroke="url(#iconAccent)" stroke-width="3.5" stroke-linejoin="round" />
+  <path d="M50,43 H82 V53 H60 V59 H77 V69 H60 V75 H82 V85 H50 Z" fill="url(#iconAccent)" />
+  <circle cx="44" cy="64" r="3.5" fill="#38BDF8" />
+</svg>

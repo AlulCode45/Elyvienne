@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 180" width="640" height="180" role="img" aria-label="Elyvienne Logo">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120" />
+      <stop offset="100%" stop-color="#111827" />
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#818CF8" />
+      <stop offset="100%" stop-color="#C084FC" />
+    </linearGradient>
+    <linearGradient id="shieldFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0.16" />
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Dark Card (High-contrast on both Light & Dark GitHub themes) -->
+  <rect x="2" y="2" width="636" height="176" rx="22" fill="url(#bgGrad)" stroke="url(#accentGrad)" stroke-width="2" />
+
+  <!-- Subtle Grid Dots -->
+  <g fill="#38BDF8" opacity="0.12">
+    <circle cx="585" cy="36" r="2" />
+    <circle cx="603" cy="36" r="2" />
+    <circle cx="585" cy="54" r="2" />
+    <circle cx="603" cy="54" r="2" />
+  </g>
+
+  <!-- Hexagonal Shield Emblem -->
+  <g transform="translate(46, 30)">
+    <polygon points="60,4 110,32 110,88 60,116 10,88 10,32"
+             fill="url(#shieldFill)" stroke="url(#accentGrad)" stroke-width="3.5" stroke-linejoin="round" />
+    <polygon points="60,16 98,38 98,82 60,104 22,82 22,38"
+             fill="none" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="1.2" />
+
+    <!-- Geometric 'E' Keyway -->
+    <path d="M44,38 H80 V49 H55 V55 H74 V65 H55 V71 H80 V82 H44 Z" fill="url(#accentGrad)" />
+    <circle cx="38" cy="60" r="3.5" fill="#38BDF8" />
+  </g>
+
+  <!-- Brand Wordmark & Tagline -->
+  <text x="184" y="84"
+        font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+        font-size="44" font-weight="800" letter-spacing="4" fill="#F8FAFC">
+    ELYVIENNE
+  </text>
+
+  <text x="186" y="114"
+        font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+        font-size="12.5" font-weight="600" letter-spacing="2.4" fill="#94A3B8">
+    NOTHING REVEALED WITHOUT AUTHORIZATION
+  </text>
+
+  <!-- Version Pill -->
+  <rect x="186" y="128" width="236" height="24" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1" />
+  <circle cx="201" cy="140" r="4" fill="#34D399" />
+  <text x="212" y="144"
+        font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+        font-size="11" font-weight="600" fill="#E2E8F0">
+    v2.0 • ZERO PLAINTEXT ON DISK
+  </text>
+</svg>
