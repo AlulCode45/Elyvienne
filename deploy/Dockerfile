@@ -16,5 +16,10 @@ RUN apt-get update \
 COPY --from=builder /build/target/release/elyvienne-core /usr/local/bin/elyvienne-core
 COPY --from=builder /build/target/release/elyvienne-agent /usr/local/bin/elyvienne-agent
 COPY --from=builder /build/target/release/elyvienne /usr/local/bin/elyvienne
+COPY --from=builder /build/target/release/elyvienne-fuse /usr/local/bin/elyvienne-fuse
+COPY --from=builder /build/target/release/libelyvienne_ffi.so /usr/local/lib/libelyvienne_ffi.so
+COPY --from=builder /build/crates/elyvienne-ffi/include/elyvienne.h /usr/local/include/elyvienne.h
+
+RUN ldconfig
 
 USER elyvienne

@@ -1,0 +1,37 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/alulcode45/elyvienne
+  tag: "v3.0.0"
+  pullPolicy: IfNotPresent
+
+core:
+  bind: "0.0.0.0:8443"
+  databaseUrl: "sqlite:///var/lib/elyvienne/elyvienne_core.db"
+  kmsProvider: "local" # local | vault
+  redisUrl: "" # e.g. "redis-master.elyvienne.svc.cluster.local:6379"
+  redisChannel: "elyvienne:revocations"
+  siemWebhookUrl: ""
+  authLeaseSecs: 30
+  rateLimitPerMin: 600
+  allowInsecureHttp: false
+  existingSecretName: "elyvienne-core-secrets"
+  mtlsSecretName: "elyvienne-core-mtls"
+
+service:
+  type: ClusterIP
+  port: 8443
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi

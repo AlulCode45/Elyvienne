@@ -1,0 +1,14 @@
+apiVersion: v2
+name: elyvienne
+description: Centralized cryptographic authorization and runtime in-memory decryption authority (Elyvienne Core HA)
+type: application
+version: 3.0.0
+appVersion: "3.0.0"
+keywords:
+  - security
+  - cryptography
+  - mTLS
+  - rust
+home: https://github.com/AlulCode45/Elyvienne
+sources:
+  - https://github.com/AlulCode45/Elyvienne

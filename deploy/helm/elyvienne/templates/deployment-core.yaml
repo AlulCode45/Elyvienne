@@ -1,0 +1,111 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "elyvienne.fullname" . }}-core
+  labels:
+    {{- include "elyvienne.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "elyvienne.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "elyvienne.selectorLabels" . | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: elyvienne-core
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/elyvienne-core"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+          env:
+            - name: ELYVIENNE_CORE_BIND
+              value: {{ .Values.core.bind | quote }}
+            - name: ELYVIENNE_DATABASE_URL
+              value: {{ .Values.core.databaseUrl | quote }}
+            - name: ELYVIENNE_KMS_PROVIDER
+              value: {{ .Values.core.kmsProvider | quote }}
+            - name: ELYVIENNE_AUTH_LEASE_SECS
+              value: {{ .Values.core.authLeaseSecs | quote }}
+            - name: ELYVIENNE_RATE_LIMIT_PER_MIN
+              value: {{ .Values.core.rateLimitPerMin | quote }}
+            - name: ELYVIENNE_ALLOW_INSECURE_HTTP
+              value: {{ .Values.core.allowInsecureHttp | quote }}
+            {{- if .Values.core.redisUrl }}
+            - name: ELYVIENNE_REDIS_URL
+              value: {{ .Values.core.redisUrl | quote }}
+            - name: ELYVIENNE_REDIS_CHANNEL
+              value: {{ .Values.core.redisChannel | quote }}
+            {{- end }}
+            {{- if .Values.core.siemWebhookUrl }}
+            - name: ELYVIENNE_SIEM_WEBHOOK_URL
+              value: {{ .Values.core.siemWebhookUrl | quote }}
+            {{- end }}
+            - name: ELYVIENNE_MASTER_KEY_HEX
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.core.existingSecretName }}
+                  key: ELYVIENNE_MASTER_KEY_HEX
+                  optional: true
+            - name: ELYVIENNE_CORE_SIGNING_KEY_HEX
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.core.existingSecretName }}
+                  key: ELYVIENNE_CORE_SIGNING_KEY_HEX
+            - name: ELYVIENNE_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.core.existingSecretName }}
+                  key: ELYVIENNE_ADMIN_TOKEN
+            {{- if not .Values.core.allowInsecureHttp }}
+            - name: ELYVIENNE_TLS_CA_CERT
+              value: /etc/elyvienne/certs/ca.crt
+            - name: ELYVIENNE_TLS_SERVER_CERT
+              value: /etc/elyvienne/certs/server.crt
+            - name: ELYVIENNE_TLS_SERVER_KEY
+              value: /etc/elyvienne/certs/server.key
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: {{ ternary "HTTP" "HTTPS" .Values.core.allowInsecureHttp }}
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: {{ ternary "HTTP" "HTTPS" .Values.core.allowInsecureHttp }}
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          {{- if not .Values.core.allowInsecureHttp }}
+          volumeMounts:
+            - name: mtls-certs
+              mountPath: /etc/elyvienne/certs
+              readOnly: true
+          {{- end }}
+      {{- if not .Values.core.allowInsecureHttp }}
+      volumes:
+        - name: mtls-certs
+          secret:
+            secretName: {{ .Values.core.mtlsSecretName }}
+      {{- end }}
