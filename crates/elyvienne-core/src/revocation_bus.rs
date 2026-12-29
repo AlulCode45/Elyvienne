@@ -1,4 +1,7 @@
 use elyvienne_common::api::RevocationEvent;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast;
@@ -41,6 +44,12 @@ impl RevocationBus for InMemoryRevocationBus {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RedisEnvelope {
+    pub origin_node_id: String,
+    pub event: RevocationEvent,
+}
+
 /// Multi-node Redis Pub/Sub revocation bus using pure-Rust RESP2 over TCP.
 pub struct RedisRevocationBus {
     redis_addr: String,
@@ -60,33 +69,13 @@ impl RedisRevocationBus {
 
     /// Spawns a background subscriber loop bridging Redis Pub/Sub messages into `local_tx`.
     pub fn spawn_subscriber(&self) -> tokio::task::JoinHandle<()> {
-        let addr = self.redis_addr.clone();
-        let channel = self.channel.clone();
-        let tx = self.local_tx.clone();
-
-        tokio::spawn(async move {
-            loop {
-                match TcpStream::connect(&addr).await {
-                    Ok(stream) => {
-                        info!(redis = %addr, channel = %channel, "connected to Redis revocation Pub/Sub");
-                        let (reader_half, mut writer_half) = stream.into_split();
-                        let sub_cmd = format_resp_subscribe(&channel);
-                        if writer_half.write_all(&sub_cmd).await.is_err() {
-                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                            continue;
-                        }
-                        let mut reader = BufReader::new(reader_half);
-                        while let Some(ev) = read_next_pubsub_event(&mut reader).await {
-                            let _ = tx.send(ev);
-                        }
-                    }
-                    Err(e) => {
-                        warn!(redis = %addr, error = %e, "Redis revocation subscriber reconnecting");
-                    }
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
-        })
+        let (sub_handle, _pub_handle) = spawn_redis_bridge(
+            self.redis_addr.clone(),
+            self.channel.clone(),
+            uuid::Uuid::now_v7().to_string(),
+            self.local_tx.clone(),
+        );
+        sub_handle
     }
 }
 
@@ -114,6 +103,86 @@ impl RevocationBus for RedisRevocationBus {
     }
 }
 
+/// Spawns bi-directional Redis Pub/Sub bridge tasks for a `CoreState` broadcast channel
+/// without echoing locally-originated or remotely-delivered events in loops.
+pub fn spawn_redis_bridge(
+    redis_addr: String,
+    channel: String,
+    node_id: String,
+    local_tx: broadcast::Sender<RevocationEvent>,
+) -> (tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>) {
+    let recent_remote: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+
+    let sub_addr = redis_addr.clone();
+    let sub_channel = channel.clone();
+    let sub_node_id = node_id.clone();
+    let sub_tx = local_tx.clone();
+    let sub_recent = recent_remote.clone();
+
+    let sub_handle = tokio::spawn(async move {
+        loop {
+            match TcpStream::connect(&sub_addr).await {
+                Ok(stream) => {
+                    info!(redis = %sub_addr, channel = %sub_channel, "connected to Redis revocation Pub/Sub");
+                    let (reader_half, mut writer_half) = stream.into_split();
+                    let sub_cmd = format_resp_subscribe(&sub_channel);
+                    if writer_half.write_all(&sub_cmd).await.is_err() {
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        continue;
+                    }
+                    let mut reader = BufReader::new(reader_half);
+                    while let Some(ev) = read_next_pubsub_event(&mut reader, &sub_node_id).await {
+                        if let Ok(key) = serde_json::to_string(&ev)
+                            && let Ok(mut guard) = sub_recent.lock()
+                        {
+                            if guard.len() > 1024 {
+                                guard.clear();
+                            }
+                            guard.insert(key);
+                        }
+                        let _ = sub_tx.send(ev);
+                    }
+                }
+                Err(e) => {
+                    warn!(redis = %sub_addr, error = %e, "Redis revocation subscriber reconnecting");
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    });
+
+    let mut rx = local_tx.subscribe();
+    let pub_handle = tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(ev) => {
+                    if let Ok(key) = serde_json::to_string(&ev)
+                        && let Ok(mut guard) = recent_remote.lock()
+                        && guard.remove(&key)
+                    {
+                        continue;
+                    }
+
+                    let envelope = RedisEnvelope {
+                        origin_node_id: node_id.clone(),
+                        event: ev,
+                    };
+                    if let Ok(payload) = serde_json::to_string(&envelope)
+                        && let Ok(mut stream) = TcpStream::connect(&redis_addr).await
+                    {
+                        let cmd = format_resp_publish(&channel, &payload);
+                        let _ = stream.write_all(&cmd).await;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
+    (sub_handle, pub_handle)
+}
+
 pub fn format_resp_publish(channel: &str, payload: &str) -> Vec<u8> {
     format!(
         "*3\r\n$7\r\nPUBLISH\r\n${}\r\n{}\r\n${}\r\n{}\r\n",
@@ -136,6 +205,7 @@ pub fn format_resp_subscribe(channel: &str) -> Vec<u8> {
 
 async fn read_next_pubsub_event<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut BufReader<R>,
+    self_node_id: &str,
 ) -> Option<RevocationEvent> {
     loop {
         let mut line = String::new();
@@ -168,8 +238,16 @@ async fn read_next_pubsub_event<R: tokio::io::AsyncRead + Unpin>(
                 items.push(hdr_trim.to_string());
             }
         }
-        if let Some(ev) = parse_resp_pubsub_array(&items) {
-            return Some(ev);
+        if items.len() == 3 && items[0] == "message" {
+            if let Ok(env) = serde_json::from_str::<RedisEnvelope>(&items[2]) {
+                if env.origin_node_id != self_node_id {
+                    return Some(env.event);
+                }
+                continue;
+            }
+            if let Some(ev) = parse_resp_pubsub_array(&items) {
+                return Some(ev);
+            }
         }
     }
 }

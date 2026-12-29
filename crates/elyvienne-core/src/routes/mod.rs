@@ -26,6 +26,7 @@ pub fn build_router(state: Arc<CoreState>) -> Router {
         .route("/api/v1/agent/events", get(agent::agent_events))
         .route("/api/v1/decrypt/authorize", post(agent::decrypt_authorize))
         .route("/api/v1/admin/overview", get(admin_audit::admin_overview))
+        .route("/api/v1/admin/runtime", get(admin_audit::admin_runtime))
         .route("/api/v1/admin/metrics", get(admin_audit::admin_metrics))
         .route(
             "/api/v1/admin/users",

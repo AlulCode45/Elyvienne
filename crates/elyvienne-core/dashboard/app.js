@@ -238,12 +238,38 @@
       .join("");
   }
 
+  async function loadAdmins() {
+    const users = await apiFetch("/api/v1/admin/users");
+    document.getElementById("admins-tbody").innerHTML = users
+      .map((u) => {
+        const statusBadge = u.active
+          ? '<span class="badge badge-ACTIVE">ACTIVE</span>'
+          : '<span class="badge badge-REVOKED">INACTIVE</span>';
+        const actionBtn = u.active
+          ? `<button class="btn btn-danger btn-sm" data-admin-action="deactivate" data-uid="${esc(u.user_id)}">Deactivate</button>`
+          : "";
+        return `
+          <tr>
+            <td class="mono">${esc(u.user_id)}</td>
+            <td>${esc(u.email)}</td>
+            <td><span class="badge badge-neutral">${esc(u.role)}</span></td>
+            <td class="mono">${esc(u.oidc_subject || "—")}</td>
+            <td>${statusBadge}</td>
+            <td class="mono">${esc(u.created_at)}</td>
+            <td>${actionBtn}</td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
   async function refreshCurrentTab() {
     try {
       if (currentTab === "overview") await loadOverview();
       else if (currentTab === "clients") await loadClients();
       else if (currentTab === "authorizations") await loadAuthorizations();
       else if (currentTab === "audit") await loadAuditLogs();
+      else if (currentTab === "admins") await loadAdmins();
     } catch (err) {
       showToast(err.message);
     }
@@ -332,6 +358,50 @@
 
   document.getElementById("open-register-btn").addEventListener("click", () => {
     document.getElementById("register-modal").hidden = false;
+  });
+
+  document.getElementById("open-create-admin-btn").addEventListener("click", () => {
+    document.getElementById("create-admin-modal").hidden = false;
+  });
+
+  document.getElementById("create-admin-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const payload = {
+      email: fd.get("email").trim(),
+      role: fd.get("role"),
+      oidc_subject: fd.get("oidc_subject").trim() || null,
+    };
+    try {
+      const res = await apiFetch("/api/v1/admin/users", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      e.target.reset();
+      document.getElementById("create-admin-modal").hidden = true;
+      document.getElementById("generated-admin-token").textContent = res.api_token;
+      document.getElementById("admin-token-banner").hidden = false;
+      showToast(`Created admin ${res.user.email}`);
+      await loadAdmins();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("admins-tbody").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-admin-action]");
+    if (!btn) return;
+    const uid = btn.dataset.uid;
+    if (!confirm(`Deactivate admin user "${uid}"?`)) return;
+    try {
+      await apiFetch(`/api/v1/admin/users/${encodeURIComponent(uid)}/deactivate`, {
+        method: "POST",
+      });
+      showToast(`Deactivated ${uid}`);
+      await loadAdmins();
+    } catch (err) {
+      showToast(err.message);
+    }
   });
 
   document.querySelectorAll(".close-modal").forEach((btn) => {

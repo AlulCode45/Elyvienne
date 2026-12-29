@@ -3,15 +3,18 @@ use elyvienne_core::db::CoreRepository;
 use elyvienne_core::metrics::CoreMetrics;
 use elyvienne_core::ratelimit::{DEFAULT_RATE_LIMIT_PER_MIN, RateLimiter};
 use elyvienne_core::replay::ReplayCache;
+use elyvienne_core::revocation_bus::spawn_redis_bridge;
 use elyvienne_core::routes::build_router;
+use elyvienne_core::runtime::resolve_master_key_from_env;
 use elyvienne_core::state::CoreState;
 use elyvienne_core::tls::{build_mtls_server_config, serve_mtls_with_shutdown};
-use elyvienne_crypto::{MasterKey, SigningKeyPair};
+use elyvienne_crypto::SigningKeyPair;
 use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 #[tokio::main]
@@ -27,10 +30,8 @@ async fn main() -> Result<()> {
     let database_url = env::var("ELYVIENNE_DATABASE_URL")
         .unwrap_or_else(|_| "sqlite://elyvienne_core.db".to_string());
 
-    let master_key_hex = env::var("ELYVIENNE_MASTER_KEY_HEX")
-        .context("ELYVIENNE_MASTER_KEY_HEX environment variable is required")?;
-    let master_key =
-        MasterKey::from_hex(&master_key_hex).context("invalid ELYVIENNE_MASTER_KEY_HEX")?;
+    let (master_key, kms_name) = resolve_master_key_from_env().await?;
+    tracing::info!(kms_provider = %kms_name, "initialized MasterKeyProvider");
 
     let signing_key_hex = env::var("ELYVIENNE_CORE_SIGNING_KEY_HEX")
         .context("ELYVIENNE_CORE_SIGNING_KEY_HEX environment variable is required")?;
@@ -56,6 +57,24 @@ async fn main() -> Result<()> {
         .and_then(|v| v.parse().ok())
         .unwrap_or(DEFAULT_RATE_LIMIT_PER_MIN);
 
+    let revocation_tx = CoreState::new_revocation_channel();
+    let _redis_handles = if let Ok(redis_addr) = env::var("ELYVIENNE_REDIS_URL")
+        && !redis_addr.trim().is_empty()
+    {
+        let channel = env::var("ELYVIENNE_REDIS_CHANNEL")
+            .unwrap_or_else(|_| "elyvienne:revocations".to_string());
+        let node_id = Uuid::now_v7().to_string();
+        tracing::info!(redis = %redis_addr, channel = %channel, "enabling Redis Pub/Sub revocation bridge");
+        Some(spawn_redis_bridge(
+            redis_addr,
+            channel,
+            node_id,
+            revocation_tx.clone(),
+        ))
+    } else {
+        None
+    };
+
     let repo = CoreRepository::connect_and_migrate(&database_url).await?;
     let state = Arc::new(CoreState {
         repo,
@@ -67,7 +86,7 @@ async fn main() -> Result<()> {
         auth_lease_secs,
         require_mtls: !allow_insecure_http,
         metrics: CoreMetrics::default(),
-        revocation_tx: CoreState::new_revocation_channel(),
+        revocation_tx,
     });
 
     let app = build_router(state);

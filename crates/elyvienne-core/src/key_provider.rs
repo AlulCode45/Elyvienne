@@ -173,4 +173,9 @@ impl VaultTransitKeyProvider {
             .map_err(|_| CoreError::Internal("Vault returned KEK of invalid length".to_string()))?;
         Ok(ClientKek::from_bytes(kek_bytes))
     }
+
+    pub async fn unwrap_master_key_vault(&self, ciphertext: &str) -> Result<MasterKey, CoreError> {
+        let unwrapped = self.unwrap_kek_vault(ciphertext).await?;
+        Ok(MasterKey::from_bytes(*unwrapped.as_bytes()))
+    }
 }

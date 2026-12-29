@@ -1,5 +1,6 @@
 use super::auth::verify_admin_role;
 use crate::error::CoreError;
+use crate::runtime::{RuntimeInfo, current_runtime_info};
 use crate::state::CoreState;
 use axum::Json;
 use axum::extract::{Query, State};
@@ -32,6 +33,17 @@ pub(super) async fn admin_overview(
     let _admin = verify_admin_role(&state, &headers, AdminRole::Viewer).await?;
     let overview = state.repo.get_dashboard_overview().await?;
     Ok(Json(overview))
+}
+
+pub(super) async fn admin_runtime(
+    State(state): State<Arc<CoreState>>,
+    headers: HeaderMap,
+) -> Result<Json<RuntimeInfo>, CoreError> {
+    let _admin = verify_admin_role(&state, &headers, AdminRole::Viewer).await?;
+    Ok(Json(current_runtime_info(
+        state.require_mtls,
+        state.auth_lease_secs,
+    )))
 }
 
 pub(super) async fn admin_metrics(
