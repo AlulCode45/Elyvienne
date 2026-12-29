@@ -3,6 +3,7 @@ mod audit;
 mod clients;
 mod keys;
 pub mod models;
+mod policies;
 
 pub use models::{AuditLogRecord, ClientKeyRecord, ClientRecord};
 

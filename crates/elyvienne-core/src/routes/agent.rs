@@ -1,14 +1,16 @@
 use super::auth::{ensure_client_active, verify_client_signature, verify_mtls_identity};
 use crate::db::now_rfc3339;
 use crate::error::CoreError;
+use crate::policy::evaluate_policy;
 use crate::state::CoreState;
 use crate::tls::PeerCertFingerprint;
 use axum::Json;
-use axum::extract::{Extension, Query, State};
+use axum::extract::{ConnectInfo, Extension, Query, State};
+use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use chrono::{Duration, Utc};
+use chrono::{Duration, Timelike, Utc};
 use elyvienne_common::api::{
     AuthenticateRequest, AuthenticateResponse, DecryptAuthorizeRequest, DecryptAuthorizeResponse,
     RevocationEvent,
@@ -160,6 +162,8 @@ pub(super) async fn agent_events(
 pub(super) async fn decrypt_authorize(
     State(state): State<Arc<CoreState>>,
     peer_fp: Option<Extension<PeerCertFingerprint>>,
+    peer_addr: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
     Json(req): Json<DecryptAuthorizeRequest>,
 ) -> Result<Json<DecryptAuthorizeResponse>, CoreError> {
     if req.resource_id.trim().is_empty() || req.resource_id.len() > 256 {
@@ -226,6 +230,36 @@ pub(super) async fn decrypt_authorize(
         "DECRYPT_DENY",
     )
     .await?;
+
+    if let Some(policy) = state.repo.get_client_policy(&client.client_id).await? {
+        let resolved_ip = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .and_then(|ip_str| ip_str.trim().parse::<std::net::IpAddr>().ok())
+            .or_else(|| peer_addr.map(|Extension(ConnectInfo(sa))| sa.ip()));
+
+        let utc_hour = Utc::now().hour() as u8;
+        if let Err((code, msg)) = evaluate_policy(&policy, resolved_ip, &req.resource_id, utc_hour)
+        {
+            state
+                .metrics
+                .auth_deny_total
+                .fetch_add(1, Ordering::Relaxed);
+            let _ = state
+                .repo
+                .record_audit_log(
+                    "DECRYPT_DENY",
+                    Some(&client.client_id),
+                    Some(&req.resource_id),
+                    &format!("agent:{}", client.client_id),
+                    "FAILURE",
+                    &json!({ "reason": code, "detail": msg, "request_id": req.request_id }),
+                )
+                .await;
+            return Err(CoreError::forbidden(code, msg));
+        }
+    }
 
     let key_record = state
         .repo

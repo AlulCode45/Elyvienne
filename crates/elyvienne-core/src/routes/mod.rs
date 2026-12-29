@@ -1,6 +1,7 @@
 mod admin_audit;
 mod admin_clients;
 mod admin_keys;
+mod admin_policies;
 mod admin_users;
 mod agent;
 mod auth;
@@ -49,6 +50,14 @@ pub fn build_router(state: Arc<CoreState>) -> Router {
             get(admin_audit::list_authorizations),
         )
         .route("/api/v1/audit-logs", get(admin_audit::list_audit_logs))
+        .route(
+            "/api/v1/audit-logs/verify",
+            get(admin_audit::verify_audit_logs),
+        )
+        .route(
+            "/api/v1/clients/{client_id}/policy",
+            get(admin_policies::get_client_policy).put(admin_policies::upsert_client_policy),
+        )
         .route(
             "/api/v1/clients/{client_id}/status",
             get(admin_clients::get_client_status),

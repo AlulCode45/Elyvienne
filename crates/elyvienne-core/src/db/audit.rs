@@ -1,8 +1,11 @@
 use super::models::AuditLogRecord;
 use super::{CoreRepository, now_rfc3339};
 use crate::error::CoreError;
-use elyvienne_common::api::{AuditLogItem, AuthorizationLogItem, DashboardOverviewResponse};
+use elyvienne_common::api::{
+    AuditChainVerificationResponse, AuditLogItem, AuthorizationLogItem, DashboardOverviewResponse,
+};
 use elyvienne_common::domain::KeyVersion;
+use sha2::{Digest, Sha256};
 
 type AuditLogRow = (
     i64,
@@ -72,9 +75,30 @@ impl CoreRepository {
         let detail_json = serde_json::to_string(detail)
             .map_err(|e| CoreError::Internal(format!("failed to serialize audit detail: {e}")))?;
 
+        let mut tx = self.pool.begin().await?;
+        let last_row: Option<(String,)> =
+            sqlx::query_as("SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1")
+                .fetch_optional(&mut *tx)
+                .await?;
+        let prev_hash = last_row
+            .map(|(h,)| h)
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| "0".repeat(64));
+
+        let entry_hash = compute_audit_entry_hash(
+            &prev_hash,
+            event_type,
+            client_id,
+            resource_id,
+            actor,
+            outcome,
+            &detail_json,
+            &now,
+        );
+
         sqlx::query(
-            "INSERT INTO audit_logs (event_type, client_id, resource_id, actor, outcome, detail_json, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO audit_logs (event_type, client_id, resource_id, actor, outcome, detail_json, created_at, prev_hash, entry_hash)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(event_type)
         .bind(client_id)
@@ -83,9 +107,95 @@ impl CoreRepository {
         .bind(outcome)
         .bind(detail_json)
         .bind(&now)
-        .execute(&self.pool)
+        .bind(&prev_hash)
+        .bind(&entry_hash)
+        .execute(&mut *tx)
         .await?;
+
+        tx.commit().await?;
         Ok(())
+    }
+
+    pub async fn verify_audit_chain(&self) -> Result<AuditChainVerificationResponse, CoreError> {
+        type ChainRow = (
+            i64,
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+        );
+        let rows: Vec<ChainRow> = sqlx::query_as(
+            "SELECT id, event_type, client_id, resource_id, actor, outcome, detail_json, created_at, prev_hash, entry_hash
+             FROM audit_logs ORDER BY id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let total_entries = rows.len() as i64;
+        let mut expected_prev = "0".repeat(64);
+        let mut verified_entries: i64 = 0;
+
+        for (
+            id,
+            event_type,
+            client_id,
+            resource_id,
+            actor,
+            outcome,
+            detail_json,
+            created_at,
+            prev_hash,
+            entry_hash,
+        ) in rows
+        {
+            if prev_hash != expected_prev {
+                return Ok(AuditChainVerificationResponse {
+                    valid: false,
+                    total_entries,
+                    verified_entries,
+                    broken_at_id: Some(id),
+                    head_hash: Some(expected_prev),
+                });
+            }
+            let recomputed = compute_audit_entry_hash(
+                &prev_hash,
+                &event_type,
+                client_id.as_deref(),
+                resource_id.as_deref(),
+                &actor,
+                &outcome,
+                &detail_json,
+                &created_at,
+            );
+            if recomputed != entry_hash {
+                return Ok(AuditChainVerificationResponse {
+                    valid: false,
+                    total_entries,
+                    verified_entries,
+                    broken_at_id: Some(id),
+                    head_hash: Some(expected_prev),
+                });
+            }
+            expected_prev = entry_hash;
+            verified_entries += 1;
+        }
+
+        Ok(AuditChainVerificationResponse {
+            valid: true,
+            total_entries,
+            verified_entries,
+            broken_at_id: None,
+            head_hash: if total_entries > 0 {
+                Some(expected_prev)
+            } else {
+                None
+            },
+        })
     }
 
     pub async fn list_audit_logs(&self, limit: i64) -> Result<Vec<AuditLogRecord>, CoreError> {
@@ -274,4 +384,23 @@ impl CoreRepository {
             )
             .collect())
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_audit_entry_hash(
+    prev_hash: &str,
+    event_type: &str,
+    client_id: Option<&str>,
+    resource_id: Option<&str>,
+    actor: &str,
+    outcome: &str,
+    detail_json: &str,
+    created_at: &str,
+) -> String {
+    let payload = format!(
+        "ELVN_AUDIT_V1|{prev_hash}|{event_type}|{}|{}|{actor}|{outcome}|{detail_json}|{created_at}",
+        client_id.unwrap_or(""),
+        resource_id.unwrap_or("")
+    );
+    hex::encode(Sha256::digest(payload.as_bytes()))
 }

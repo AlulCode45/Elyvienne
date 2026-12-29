@@ -6,7 +6,9 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use elyvienne_common::api::{AuditLogItem, AuthorizationLogItem, DashboardOverviewResponse};
+use elyvienne_common::api::{
+    AuditChainVerificationResponse, AuditLogItem, AuthorizationLogItem, DashboardOverviewResponse,
+};
 use elyvienne_common::domain::AdminRole;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -88,4 +90,13 @@ pub(super) async fn list_audit_logs(
         .list_audit_logs_filtered(cid, evt, limit, offset)
         .await?;
     Ok(Json(items))
+}
+
+pub(super) async fn verify_audit_logs(
+    State(state): State<Arc<CoreState>>,
+    headers: HeaderMap,
+) -> Result<Json<AuditChainVerificationResponse>, CoreError> {
+    let _admin = verify_admin_role(&state, &headers, AdminRole::Viewer).await?;
+    let report = state.repo.verify_audit_chain().await?;
+    Ok(Json(report))
 }

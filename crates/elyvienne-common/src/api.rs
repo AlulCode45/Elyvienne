@@ -215,6 +215,37 @@ pub struct CreateAdminUserResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AuditChainVerificationResponse {
+    pub valid: bool,
+    pub total_entries: i64,
+    pub verified_entries: i64,
+    pub broken_at_id: Option<i64>,
+    pub head_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClientPolicyDto {
+    pub client_id: String,
+    pub allowed_cidrs: Vec<String>,
+    pub allowed_resource_prefixes: Vec<String>,
+    pub allowed_utc_start_hour: Option<u8>,
+    pub allowed_utc_end_hour: Option<u8>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpsertClientPolicyRequest {
+    #[serde(default)]
+    pub allowed_cidrs: Vec<String>,
+    #[serde(default)]
+    pub allowed_resource_prefixes: Vec<String>,
+    #[serde(default)]
+    pub allowed_utc_start_hour: Option<u8>,
+    #[serde(default)]
+    pub allowed_utc_end_hour: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ApiErrorEnvelope {
     pub error: ApiErrorBody,
 }
